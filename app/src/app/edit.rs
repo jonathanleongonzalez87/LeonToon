@@ -194,8 +194,10 @@ impl LeonApp {
         let mut l = Layer::new(name.clone());
         l.kind = kind;
         if kind == LayerKind::Solid {
-            // Como el prototipo: color crema al 40 % de opacidad.
-            l.opacity = 0.4;
+            // Fondo opaco del color activo.
+            l.solid = rgba(self.color);
+            l.solid[3] = 255;
+            l.opacity = 1.0;
         }
         match kind {
             LayerKind::Camera => {
@@ -212,7 +214,13 @@ impl LeonApp {
         if kind == LayerKind::Collection {
             l.uid = self.project.next_uid();
         }
-        self.project.layers.insert(self.cl, l);
+        if kind == LayerKind::Solid {
+            // Un fondo va debajo de todo.
+            self.project.layers.push(l);
+            self.cl = self.project.layers.len() - 1;
+        } else {
+            self.project.layers.insert(self.cl, l);
+        }
         self.sel = None;
         if kind == LayerKind::Camera {
             self.say(format!("Cámara «{name}» creada: se ve y se mueve en la vista 3D (Ctrl+3)"));
