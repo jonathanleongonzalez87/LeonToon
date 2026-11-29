@@ -82,13 +82,16 @@ fn rich_project() -> Project {
     bitmap.keys.insert(0, Arc::new(Drawing { strokes: Vec::new(), raster: Some(Arc::new(r)) }));
     p.layers.push(bitmap);
 
-    for (i, k) in [LayerKind::Solid, LayerKind::Null, LayerKind::Text, LayerKind::Light, LayerKind::Camera, LayerKind::StopMotion, LayerKind::Collection, LayerKind::Precomp, LayerKind::Audio].into_iter().enumerate() {
+    for (i, k) in [LayerKind::Solid, LayerKind::Null, LayerKind::Text, LayerKind::Light, LayerKind::Camera, LayerKind::StopMotion, LayerKind::Collection, LayerKind::Precomp, LayerKind::Audio, LayerKind::TimeCode].into_iter().enumerate() {
         let mut l = Layer::new(format!("Capa {k:?}"));
         l.kind = k;
         if k == LayerKind::Audio {
             l.audio = Some(crate::model::AudioRef { path: "C:/no/existe/voz.wav".into(), rel: Some("audio/voz.wav".into()), name: "voz".into(), offset: 0.75, params: crate::model::AudioParams { gain_db: -4.5, pan: 0.3, eq_lo: 2.0, reverb: 0.2, ..Default::default() } });
             l.tracks.set(crate::tracks::Prop::Gain, 5, [-10.0, 0.0], crate::model::Interp::Linear);
             l.tracks.set(crate::tracks::Prop::Mute, 9, [1.0, 0.0], crate::model::Interp::Step);
+        }
+        if k == LayerKind::TimeCode {
+            l.tc = Some(crate::model::TimeCodeParams { show_total: true, offset_frames: 86400, ..Default::default() });
         }
         if k == LayerKind::StopMotion {
             l.stopmotion = Some(SmRef { id: "0123456789abcdef".into(), name: "Escena 1".into(), rel: Some("fotos/escena1".into()), abs: "C:/no/existe/escena1".into(), photos: 12, frames: 30, fps: 12, start: 0 });
@@ -238,7 +241,7 @@ fn old_projects_keep_their_details_and_render() {
     assert_eq!(p.range, Some((2, 18)));
     let kinds: Vec<LayerKind> = p.layers.iter().map(|l| l.kind).collect();
     // Las capas Stop Motion, las colecciones y las precomposiciones no existían en 0.1.0: el resto de clases sí están.
-    for k in LayerKind::ALL.into_iter().filter(|k| !matches!(k, LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio)) {
+    for k in LayerKind::ALL.into_iter().filter(|k| !matches!(k, LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio | LayerKind::TimeCode)) {
         assert!(kinds.contains(&k), "falta una capa {k:?} del proyecto viejo");
     }
     assert!(p.layers.iter().all(|l| l.stopmotion.is_none()), "un proyecto viejo no trae secuencias Stop Motion");

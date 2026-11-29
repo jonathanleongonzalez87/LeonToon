@@ -12,6 +12,7 @@ mod safety;
 mod start;
 mod select;
 mod rsel;
+mod tcui;
 mod timecode;
 mod shell;
 mod audioui;

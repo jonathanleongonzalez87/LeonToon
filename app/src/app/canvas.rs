@@ -254,6 +254,9 @@ impl LeonApp {
                 let cam = Rect::from_min_size(origin, Vec2::new(w, h) * z);
                 painter.rect_filled(cam, 0.0, with_alpha(c32(layer.solid), alpha));
             }
+            if layer.kind == LayerKind::TimeCode && !blended {
+                self.paint_timecode(painter, layer, f, &map, alpha);
+            }
             if layer.kind == LayerKind::StopMotion && !blended {
                 self.paint_stopmotion(painter, li, layer, origin, z, f, alpha, live, op);
             }
@@ -413,7 +416,41 @@ pub(super) fn paint_tex_quad(p: &egui::Painter, id: egui::TextureId, w: u32, h: 
     p.add(Shape::mesh(mesh));
 }
 
+thread_local! {
+    static TC_TEX: std::cell::RefCell<std::collections::HashMap<u64, (egui::TextureHandle, u64)>> = Default::default();
+}
+
 impl LeonApp {
+    /// Dibuja la capa Time Code igual que la exportación: la misma caja, subida como textura (se guarda mientras el texto no cambie).
+    fn paint_timecode(&self, painter: &egui::Painter, layer: &Layer, f: u32, map: &dyn Fn([f32; 2]) -> Pos2, alpha: f32) {
+        use std::hash::{Hash, Hasher};
+        let par = layer.tc.unwrap_or_default();
+        let runs = crate::tcdraw::runs(&self.project, layer, f);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        runs.hash(&mut h);
+        (par.font, par.size.to_bits(), par.bg, par.anchor).hash(&mut h);
+        let key = h.finish();
+        let ctx = painter.ctx();
+        let now = ctx.cumulative_pass_nr();
+        let Some((id, w, hh)) = TC_TEX.with(|c| {
+            let mut c = c.borrow_mut();
+            c.retain(|_, v| now.saturating_sub(v.1) < 600);
+            if !c.contains_key(&key) {
+                let bx = crate::tcdraw::render_box(&par, &runs)?;
+                let img = egui::ColorImage::from_rgba_premultiplied([bx.width() as usize, bx.height() as usize], bx.data());
+                c.insert(key, (ctx.load_texture("timecode", img, egui::TextureOptions::LINEAR), now));
+            }
+            let e = c.get_mut(&key)?;
+            e.1 = now;
+            let s = e.0.size();
+            Some((e.0.id(), s[0] as u32, s[1] as u32))
+        }) else {
+            return;
+        };
+        let (x, y) = crate::tcdraw::place(&par, w as f32, hh as f32, self.project.width as f32, self.project.height as f32);
+        paint_tex_quad(painter, id, w, hh, &|q| map([q[0] + x, q[1] + y]), alpha);
+    }
+
     /// Mantiene al día la textura del trazo del motor de pinceles (solo sube la zona nueva).
     pub(super) fn sync_brush_tex(&mut self, ctx: &egui::Context) {
         let Some(ls) = &mut self.brush_live else {

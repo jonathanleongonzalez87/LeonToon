@@ -247,6 +247,16 @@ fn draw_layer(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32, a
         pm.draw_pixmap(0, 0, lp.as_ref(), &pp, Transform::identity(), None);
         return Some(());
     }
+    // Time Code: una caja con el tiempo, colocada según su anclaje y movida con la transformación de la capa.
+    if layer.kind == LayerKind::TimeCode {
+        let par = layer.tc.unwrap_or_default();
+        let bx = crate::tcdraw::render_box(&par, &crate::tcdraw::runs(p, layer, frame))?;
+        let (x, y) = crate::tcdraw::place(&par, bx.width() as f32, bx.height() as f32, fw, fh);
+        let tr = Transform::from_translate(x, y).post_concat(layer_transform(&t, fw, fh, scale));
+        let pp = PixmapPaint { opacity: op, blend_mode: blend_mode(layer.blend), quality: FilterQuality::Bilinear, ..Default::default() };
+        pm.draw_pixmap(0, 0, bx.as_ref(), &pp, tr, None);
+        return Some(());
+    }
     if let Some(d) = layer.drawing_at(frame) {
         let mut lp = Pixmap::new(w, h)?;
         draw_drawing(&mut lp, d, layer_transform(&t, fw, fh, scale));

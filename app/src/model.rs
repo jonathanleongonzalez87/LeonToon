@@ -625,6 +625,78 @@ pub enum LayerKind {
     Precomp,
     /// Audio: un archivo de sonido (ver `Layer::audio`). Su barra es el tramo que suena; la opacidad es el volumen y el ojo lo apaga.
     Audio,
+    /// Time Code: imprime el tiempo exacto sobre la imagen (ver `Layer::tc`).
+    TimeCode,
+}
+
+/// Formato del tiempo que imprime una capa Time Code.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum TcFormat {
+    /// HH:MM:SS:FF
+    #[default]
+    Full,
+    /// MM:SS:FF (minutos acumulados)
+    MinSecFrames,
+    /// SS:FF (segundos acumulados)
+    SecFrames,
+    /// Número de cuadro.
+    Frames,
+    /// Segundos con decimales.
+    Seconds,
+}
+
+/// De dónde sale el tiempo: de toda la composición o de dentro de cada plano.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum TcSource {
+    #[default]
+    Global,
+    PerPanel,
+}
+
+/// Propiedades de una capa Time Code. Los valores por defecto son los de la marca: Space Grotesk, crema sobre ink translúcido y naranja.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct TimeCodeParams {
+    pub format: TcFormat,
+    pub source: TcSource,
+    /// Las horas empiezan en 1 en vez de 0.
+    pub hours_from_one: bool,
+    /// Los cuadros se cuentan desde 1 en vez de 0.
+    pub frames_from_one: bool,
+    /// Cuadros que se suman al tiempo (por ejemplo 01:00:00:00 de emisión).
+    pub offset_frames: u32,
+    pub show_total: bool,
+    pub show_panel: bool,
+    /// 0 Space Grotesk, 1 Inter.
+    pub font: u8,
+    pub size: f32,
+    /// Anclaje en la escena, de 0 a 8 por filas (8 = abajo a la derecha).
+    pub anchor: u8,
+    pub margin: [f32; 2],
+    pub text: Rgba,
+    pub bg: Rgba,
+    pub accent: Rgba,
+}
+
+impl Default for TimeCodeParams {
+    fn default() -> Self {
+        TimeCodeParams {
+            format: TcFormat::Full,
+            source: TcSource::Global,
+            hours_from_one: false,
+            frames_from_one: false,
+            offset_frames: 0,
+            show_total: false,
+            show_panel: false,
+            font: 0,
+            size: 36.0,
+            anchor: 8,
+            margin: [36.0, 32.0],
+            text: [0xf6, 0xef, 0xe2, 255],
+            bg: [0x26, 0x26, 0x26, 200],
+            accent: [0xfd, 0x67, 0x24, 255],
+        }
+    }
 }
 
 /// Los valores de una capa de audio mientras no están animados (con claves, manda la pista de la propiedad).
@@ -708,7 +780,7 @@ impl AudioRef {
 }
 
 impl LayerKind {
-    pub const ALL: [LayerKind; 11] = [
+    pub const ALL: [LayerKind; 12] = [
         LayerKind::Vector,
         LayerKind::Bitmap,
         LayerKind::Solid,
@@ -720,6 +792,7 @@ impl LayerKind {
         LayerKind::Collection,
         LayerKind::Precomp,
         LayerKind::Audio,
+        LayerKind::TimeCode,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -734,6 +807,7 @@ impl LayerKind {
             LayerKind::Collection => "Colección",
             LayerKind::Precomp => "Precomposición",
             LayerKind::Audio => "Audio",
+            LayerKind::TimeCode => "Time Code",
         }
     }
     /// Letra de la etiqueta en la lista de capas.
@@ -750,6 +824,7 @@ impl LayerKind {
             LayerKind::Collection => "G",
             LayerKind::Precomp => "P",
             LayerKind::Audio => "A",
+            LayerKind::TimeCode => "TC",
         }
     }
     /// Color de etiqueta del prototipo.
@@ -765,6 +840,7 @@ impl LayerKind {
             LayerKind::Collection => [0xa8, 0xcf, 0x8f, 255],
             LayerKind::Precomp => [0xf0, 0xb0, 0x80, 255],
             LayerKind::Audio => [0x6f, 0xc3, 0xd8, 255],
+            LayerKind::TimeCode => [0xfd, 0x67, 0x24, 255],
         }
     }
     /// Se crean y se guardan, pero aún no se dibujan ni actúan en la escena (necesitan 3D o texto).
@@ -803,6 +879,9 @@ pub struct Layer {
     /// El archivo de sonido (solo en capas de audio).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioRef>,
+    /// Propiedades del Time Code (solo en capas Time Code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tc: Option<TimeCodeParams>,
     /// Referencia a la carpeta de la secuencia (solo en capas Stop Motion).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopmotion: Option<crate::stopmotion::SmRef>,
@@ -868,6 +947,7 @@ impl Layer {
             tracks: Tracks::default(),
             legacy_xform: BTreeMap::new(),
             audio: None,
+            tc: None,
             stopmotion: None,
             in_f: 0,
             out_f: None,
@@ -1943,7 +2023,9 @@ impl Project {
         let open = self.stack.last().map_or(false, |lv| self.comp(lv.comp_id).map_or(false, |c| c.name == crate::animatic::NAME));
         if open {
             let audio: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::Audio).cloned().collect();
-            self.layers = built.layers;
+            let tcs: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::TimeCode).cloned().collect();
+            self.layers = tcs;
+            self.layers.extend(built.layers);
             self.layers.extend(audio);
             self.length = built.length;
             true
@@ -1970,7 +2052,9 @@ impl Project {
             let c = self.comps.iter_mut().find(|c| c.id == id)?;
             // Los audios que se pusieron en el animatic se conservan al rehacer los clips.
             let audio: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::Audio).cloned().collect();
-            c.layers = built.layers;
+            let tcs: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::TimeCode).cloned().collect();
+            c.layers = tcs;
+            c.layers.extend(built.layers);
             c.layers.extend(audio);
             c.length = built.length;
             return Some(i);
@@ -1979,7 +2063,13 @@ impl Project {
             return None;
         }
         let id = self.next_comp_id();
-        self.comps.push(Composition { id, name: crate::animatic::NAME.into(), layers: built.layers, length: built.length, panel: false });
+        // Un animatic nuevo trae su capa Time Code, arriba de todo.
+        let mut layers = built.layers;
+        let mut tc = Layer::new("Time Code");
+        tc.kind = LayerKind::TimeCode;
+        tc.tc = Some(TimeCodeParams::default());
+        layers.insert(0, tc);
+        self.comps.push(Composition { id, name: crate::animatic::NAME.into(), layers, length: built.length, panel: false });
         let mut pl = Layer::new(crate::animatic::NAME);
         pl.kind = LayerKind::Precomp;
         pl.precomp = Some(id);
@@ -2768,12 +2858,12 @@ mod tests {
         let i = p.set_animatic(crate::animatic::build(&panels(2), 24)).unwrap();
         assert_eq!((i, p.layers[0].kind, p.layers[0].name.as_str()), (0, LayerKind::Precomp, "Animatic"));
         assert_eq!(p.comps.len(), 1);
-        assert_eq!(p.comp(p.layers[0].precomp.unwrap()).unwrap().layers.len(), 2);
+        assert_eq!(p.comp(p.layers[0].precomp.unwrap()).unwrap().layers.len(), 3); // 2 clips + Time Code
         // Con más planos se actualiza la misma composición.
         let j = p.set_animatic(crate::animatic::build(&panels(3), 24)).unwrap();
         assert_eq!((j, p.comps.len(), p.layers.len()), (0, 1, 2));
         let c = p.comp(p.layers[0].precomp.unwrap()).unwrap();
-        assert_eq!((c.layers.len(), c.length), (3, 72));
+        assert_eq!((c.layers.len(), c.length), (4, 72));
         // Estando dentro de la composición no se puede regenerar.
         assert!(p.enter_comp(0, 0, 0));
         assert!(p.set_animatic(crate::animatic::build(&panels(1), 24)).is_none());
