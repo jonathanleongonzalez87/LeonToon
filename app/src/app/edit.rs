@@ -98,6 +98,7 @@ impl LeonApp {
         match self.layer().drawing_at(self.frame) {
             Some(d) => {
                 self.clipboard = Some(d.clone());
+                self.clip_stale = clip_image_hash();
                 self.say("Dibujo copiado");
             }
             None => self.say("No hay dibujo que copiar"),
@@ -121,12 +122,14 @@ impl LeonApp {
     /// En una capa de mapa de bits, pega la imagen del portapapeles centrada en la escena
     /// (reducida si no cabe). Devuelve `true` si había una imagen que pegar.
     pub(super) fn paste_image(&mut self) -> bool {
-        if self.layer().kind != LayerKind::Bitmap {
-            return false;
-        }
         let Ok(mut cb) = arboard::Clipboard::new() else { return false };
         let Ok(img) = cb.get_image() else { return false };
-        if self.locked() {
+        // Una imagen que ya estaba en el portapapeles cuando se copió un dibujo dentro del programa no cuenta: manda el dibujo.
+        if self.clip_stale == Some(image_hash(&img.bytes)) {
+            return false;
+        }
+        let bitmap = self.layer().kind == LayerKind::Bitmap;
+        if bitmap && self.locked() {
             return true;
         }
         let (iw, ih) = (img.width as u32, img.height as u32);
@@ -142,9 +145,18 @@ impl LeonApp {
             return true;
         };
         let (w, h) = (self.project.width, self.project.height);
+        // Sobre una capa que no es de mapa de bits, la imagen va a una capa de mapa de bits nueva sobre la actual.
+        self.checkpoint();
+        if !bitmap {
+            self.lsel.clear();
+            let name = self.unique_layer_name(LayerKind::Bitmap.label());
+            let mut l = Layer::new(name);
+            l.kind = LayerKind::Bitmap;
+            self.project.layers.insert(self.cl, l);
+            self.sel = None;
+        }
         let s = (w as f32 / iw as f32).min(h as f32 / ih as f32).min(1.0);
         let (tx, ty) = ((w as f32 - iw as f32 * s) / 2.0, (h as f32 - ih as f32 * s) / 2.0);
-        self.checkpoint();
         let f = self.frame;
         let layer = &mut self.project.layers[self.cl];
         if layer.drawing_at(f).is_none() {
@@ -1177,4 +1189,18 @@ fn ctrl_v_pressed() -> bool {
 #[cfg(not(windows))]
 fn ctrl_v_pressed() -> bool {
     false
+}
+
+/// Huella de los píxeles de una imagen del portapapeles.
+fn image_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// Huella de la imagen que hay ahora en el portapapeles del sistema, si la hay.
+pub(super) fn clip_image_hash() -> Option<u64> {
+    let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
+    Some(image_hash(&img.bytes))
 }

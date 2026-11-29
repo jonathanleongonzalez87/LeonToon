@@ -434,6 +434,8 @@ pub struct LeonApp {
     picked_owner: Option<(usize, u32)>,
     /// Zona elegida en una capa de mapa de bits (capa y rectángulo en píxeles) y su arrastre.
     rsel: Option<(String, [i32; 4])>,
+    /// Huella de la imagen que había en el portapapeles al copiar un dibujo dentro del programa (no se pega como imagen).
+    clip_stale: Option<u64>,
     /// Título del PDF del storyboard (vacío = el nombre del proyecto) y el texto del diálogo de exportar.
     pdf_title: String,
     pdf_dialog: Option<String>,
@@ -841,6 +843,7 @@ impl LeonApp {
             picked: Vec::new(),
             picked_owner: None,
             rsel: None,
+            clip_stale: None,
             pdf_title: String::new(),
             pdf_dialog: None,
             rdrag: None,
