@@ -533,23 +533,103 @@ impl LeonApp {
         }
     }
 
+    /// Reproduce o pausa la línea de tiempo del storyboard desde la cabeza roja.
+    pub(super) fn toggle_story_play(&mut self) {
+        if self.story_playing {
+            self.stop_story();
+            return;
+        }
+        let total = self.sbt_total();
+        if self.sbt_t >= total {
+            self.sbt_t = 0.0;
+        }
+        self.story_playing = true;
+        // El audio arranca desde la cabeza (el reloj del audio manda mientras suena).
+        let fps = self.project.fps.max(1) as f32;
+        self.frame = ((self.sbt_t * fps) as u32).min(self.project.length.saturating_sub(1));
+        self.audio_start();
+    }
+
+    pub(super) fn stop_story(&mut self) {
+        self.story_playing = false;
+        if self.audio.on {
+            self.audio_stop();
+        }
+    }
+
+    /// Mueve la cabeza de la tira mientras se reproduce y deja elegido el plano que está debajo.
+    pub(super) fn advance_story(&mut self, ctx: &egui::Context) {
+        if !self.story_playing {
+            if self.audio.on {
+                self.audio_stop();
+            }
+            return;
+        }
+        let total = self.sbt_total();
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        let sound = self.audio.player.as_ref().filter(|p| self.audio.on && p.playing()).map(|p| p.secs());
+        self.sbt_t = sound.unwrap_or(self.sbt_t + dt);
+        if self.sbt_t >= total {
+            if self.loop_play && total > 0.0 {
+                self.sbt_t = 0.0;
+                self.frame = 0;
+                self.audio_start();
+            } else {
+                self.sbt_t = total;
+                self.stop_story();
+            }
+        }
+        let mut acc = 0.0;
+        for i in 0..self.project.storyboard.len() {
+            acc += self.panel_secs(i);
+            if self.sbt_t < acc || i + 1 == self.project.storyboard.len() {
+                // Con un plano abierto en el visor, se muestra el que está bajo la cabeza (sin tocar el historial).
+                if i != self.sb_sel && self.panel_canvas() {
+                    self.close_panel();
+                    self.sb_sel = i;
+                    self.sb_base = self.project.stack.len();
+                    if self.project.open_panel(i, self.cl, self.frame) {
+                        self.reset_after_level_change();
+                        self.frame = 0;
+                        self.sb_detail = true;
+                    }
+                }
+                self.sb_sel = i;
+                break;
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// Botones de la línea de tiempo del storyboard: el transporte (en la sala Animatic), las operaciones de plano y el zoom del tiempo.
     fn sbt_bar(&mut self, ui: &mut egui::Ui, animatic: bool) {
         egui::Frame::default().fill(BG2).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if animatic {
+                {
                     let n = self.project.length;
+                    let fps_f = self.project.fps.max(1) as f32;
+                    let total = self.sbt_total();
                     ui.spacing_mut().item_spacing.x = 1.0;
                     if icon_button(ui, 22.0, false, "Primer cuadro (Inicio)", draw_first).clicked() {
-                        self.playing = false;
-                        self.frame = 0;
+                        if animatic {
+                            self.playing = false;
+                            self.frame = 0;
+                        } else {
+                            self.stop_story();
+                            self.sbt_t = 0.0;
+                        }
                     }
                     if icon_button(ui, 22.0, false, "Cuadro anterior ( , )", draw_prev).clicked() {
-                        self.step(-1);
+                        if animatic {
+                            self.step(-1);
+                        } else {
+                            self.stop_story();
+                            self.sbt_t = (self.sbt_t - 1.0 / fps_f).max(0.0);
+                        }
                     }
-                    let playing = self.playing;
+                    let playing = if animatic { self.playing } else { self.story_playing };
                     let play = icon_button(ui, 22.0, playing, "Reproducir / pausa (Espacio)", move |p, r, c| {
                         if playing {
                             draw_pause(p, r, c)
@@ -561,18 +641,32 @@ impl LeonApp {
                         self.toggle_play();
                     }
                     if icon_button(ui, 22.0, false, "Cuadro siguiente ( . )", draw_next).clicked() {
-                        self.step(1);
+                        if animatic {
+                            self.step(1);
+                        } else {
+                            self.stop_story();
+                            self.sbt_t = (self.sbt_t + 1.0 / fps_f).min(total);
+                        }
                     }
                     if icon_button(ui, 22.0, false, "Último cuadro (Fin)", draw_last).clicked() {
-                        self.playing = false;
-                        self.frame = n.saturating_sub(1);
+                        if animatic {
+                            self.playing = false;
+                            self.frame = n.saturating_sub(1);
+                        } else {
+                            self.stop_story();
+                            self.sbt_t = total;
+                        }
                     }
                     if icon_button(ui, 22.0, self.loop_play, "Bucle", draw_loop).clicked() {
                         self.loop_play = !self.loop_play;
                     }
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let fps = self.project.fps.max(1) as f32;
-                    ui.label(RichText::new(format!("{:.1} / {:.1} s · cuadro {} de {}", self.frame as f32 / fps, n as f32 / fps, self.frame + 1, n)).size(12.0).color(TX));
+                    if animatic {
+                        ui.label(RichText::new(format!("{:.1} / {:.1} s · cuadro {} de {}", self.frame as f32 / fps, n as f32 / fps, self.frame + 1, n)).size(12.0).color(TX));
+                    } else {
+                        ui.label(RichText::new(format!("{:.1} / {:.1} s", self.sbt_t, total)).size(12.0).color(TX));
+                    }
                     ui.separator();
                 }
                 let n = self.project.storyboard.len();
@@ -671,7 +765,7 @@ impl LeonApp {
         let mut resize_start = false;
         let mut drop_to: Option<(usize, usize)> = None;
         let mut trans_set: Option<(usize, &'static str)> = None;
-        let playing = self.playing;
+        let playing = if animatic { self.playing } else { self.story_playing };
         // Pista de audio: las capas de audio de la composición, con su onda.
         let audio_items = crate::audio::collect(&self.project);
         let audio_h = if audio_items.is_empty() { 0.0 } else { 40.0 };
@@ -846,7 +940,7 @@ impl LeonApp {
             painter.line_segment([Pos2::new(px, rect.min.y), Pos2::new(px, rect.max.y)], stk(1.5, ACCENT));
             painter.add(egui::Shape::convex_polygon(vec![Pos2::new(px - 5.0, rect.min.y), Pos2::new(px + 5.0, rect.min.y), Pos2::new(px, rect.min.y + 8.0)], ACCENT, egui::Stroke::NONE));
             // Al reproducir, la tira acompaña a la cabeza.
-            if animatic && playing {
+            if playing {
                 ui.scroll_to_rect(Rect::from_center_size(Pos2::new(px, rect.center().y), Vec2::new(160.0, 10.0)), None);
             }
         });
@@ -855,6 +949,7 @@ impl LeonApp {
                 self.playing = false;
                 self.frame = ((t * fps).floor().max(0.0) as u32).min(self.project.length.saturating_sub(1));
             } else {
+                self.stop_story();
                 self.sbt_t = t;
             }
         }
