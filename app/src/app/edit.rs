@@ -200,6 +200,7 @@ impl LeonApp {
             l.opacity = 1.0;
         }
         match kind {
+            LayerKind::TimeCode => l.tc = Some(crate::model::TimeCodeParams::default()),
             LayerKind::Camera => {
                 l.is3d = true;
                 l.depth = -crate::model::CAM_DIST;
@@ -214,7 +215,11 @@ impl LeonApp {
         if kind == LayerKind::Collection {
             l.uid = self.project.next_uid();
         }
-        if kind == LayerKind::Solid {
+        if kind == LayerKind::TimeCode {
+            // El Time Code va arriba de todo.
+            self.project.layers.insert(0, l);
+            self.cl = 0;
+        } else if kind == LayerKind::Solid {
             // Un fondo va debajo de todo.
             self.project.layers.push(l);
             self.cl = self.project.layers.len() - 1;

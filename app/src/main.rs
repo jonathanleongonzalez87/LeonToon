@@ -18,6 +18,7 @@ mod raster;
 mod vector;
 mod render;
 mod stopmotion;
+mod tcdraw;
 mod tracks;
 
 use std::path::PathBuf;
