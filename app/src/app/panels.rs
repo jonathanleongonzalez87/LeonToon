@@ -859,6 +859,16 @@ impl LeonApp {
                 if self.layer().kind == LayerKind::StopMotion {
                     self.stopmotion_panel_ui(ui);
                 }
+                if self.layer().kind == LayerKind::Solid {
+                    panel_header(ui, "Color de fondo");
+                    let cl = self.cl;
+                    let c = self.project.layers[cl].solid;
+                    let mut rgb = [c[0], c[1], c[2]];
+                    if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                        self.checkpoint();
+                        self.project.layers[cl].solid = [rgb[0], rgb[1], rgb[2], 255];
+                    }
+                }
                 let l = self.layer();
                 let key = l.key_at_or_before(self.frame);
                 let num = key.and_then(|k| l.drawing_number(k)).map(|n| format!("#{}", n + 1)).unwrap_or_else(|| "vacío".into());
