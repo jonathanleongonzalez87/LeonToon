@@ -3,11 +3,13 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.4.0**.
+actual es la **0.5.0**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
-Todas las imágenes salen del **proyecto de muestra** que trae el programa: una pelota que rebota (animación tradicional, a dos cuadros), un sol que va y viene (interpolación) y un paisaje con paralaje en bucle de cuatro segundos, con cielo, nubes, montañas, arbustos y carretera. Se abre desde la pantalla de inicio.`n`n**Contenido:** [Dibujo](#dibujo) · [Interfaz](#interfaz-por-editores) · [Montaje y motion graphics](#montaje-y-motion-graphics) ·
+Todas las imágenes salen del **proyecto de muestra** que trae el programa: una pelota que rebota (animación tradicional, a dos cuadros), un sol que va y viene (interpolación) y un paisaje con paralaje en bucle de cuatro segundos, con cielo, nubes, montañas, arbustos y carretera. Se abre desde la pantalla de inicio.
+
+**Contenido:** [Dibujo](#dibujo) · [Interfaz](#interfaz-por-editores) · [Montaje y motion graphics](#montaje-y-motion-graphics) ·
 [Stop Motion](#stop-motion) · [Storyboard y animatic](#storyboard-y-animatic) · [Exportar](#exportar) ·
 [Descargar](#descargar) · [Compilar](#compilar) · [Estado y límites](#estado-y-límites)
 
@@ -17,6 +19,9 @@ Todas las imágenes salen del **proyecto de muestra** que trae el programa: una 
 - **Pluma Bézier** (P) con nodos y tiradores; los trazos libres se pueden convertir en curvas.
 - **Edición no destructiva**: se eligen uno o varios trazos para cambiar grosor, color, opacidad, perfil o pincel sin volver a dibujarlos, y se puede restaurar el aspecto original.
 - **Capas de mapa de bits** con un motor de pinceles de píxeles (dureza, espaciado, dinámica de forma y de transferencia, dispersión, textura, doble pincel, bordes húmedos, puntas de imagen) e importación y exportación de pinceles `.abr` de Photoshop.
+- **Pegar imágenes**: con una imagen en el portapapeles (una captura, por ejemplo), Ctrl+V la pega centrada en la capa de mapa de bits; si la capa actual es de otra clase, crea una capa de mapa de bits nueva.
+- **Selección de píxeles** en capas de mapa de bits: se elige una zona arrastrando (o todo el lienzo con Ctrl+A) y se puede **mover, escalar y girar**, copiar al portapapeles (Ctrl+C) o borrar (Supr).
+- **Capa de color sólido**: nace como un fondo opaco del color activo, debajo de todo, y su color se cambia en el panel N (Ítem).
 - **Mesa de luz** con luz, temperatura, papel cebolla y **papeles de estudio** (Bond, Genga, TMK y otros) con grano orgánico cuya intensidad sigue la luz.
 
 | | |
@@ -75,6 +80,8 @@ ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plan
 
 ![Entrar y salir de una precomposición](docs/img/15-precomposicion-v2.png)
 
+**Código de tiempo.** Todos los contadores y reglas de las líneas de tiempo muestran `HH:MM:SS:FF` por defecto; un clic en el contador alterna entre código de tiempo, fotogramas y segundos. La línea de tiempo de montaje trae el transporte completo (primero, anterior, reproducir, siguiente, último y bucle), y el zoom horizontal se centra en la cabeza de reproducción.
+
 ## Stop Motion
 
 Desde la pantalla de inicio se abre **«Ejemplo: Stop Motion con plastilina»**, una secuencia real de 91 fotos que viene dentro del programa (se copia a la carpeta de datos la primera vez). La sala de Stop Motion se parece a un programa de captura: el escenario con su *Live View* arriba, controles de reproducción,
@@ -100,6 +107,7 @@ y alrededor las hojas de exposición y la tira de fotos.
 El **storyboard** muestra los planos como miniaturas con nombre y duración; se reordenan arrastrando el número, y se puede dibujar directamente sobre ellas.
 La línea de tiempo del storyboard da la duración de cada plano y su cámara, y *Crear animatic* arma con ellos la composición del animatic.
 Cada plano lleva su escena y su número (editables, con «Renumerar de 10 en 10» para poder intercalar planos), y el storyboard se exporta a **PDF**: hojas A4 con la miniatura de cada plano y sus textos.
+La línea de tiempo del storyboard se **reproduce con la barra espaciadora** y con sus botones de transporte: la cabeza avanza, el visor del plano muestra el plano que va debajo y el audio suena sincronizado. El título del **PDF** es el nombre del proyecto por defecto y se edita en el panel «Datos del plano» y en el diálogo de exportar.
 El **audio** (WAV, MP3, FLAC, OGG y AAC/M4A) se importa como una capa de audio («+ Audio» en la línea de tiempo del storyboard, «Importar audio…» en el panel del animatic o Mayús+A): su barra muestra la onda y se mueve y recorta como cualquier capa, suena al reproducir con la imagen siguiendo al sonido, y se mezcla en el MP4 al exportar (hace falta ffmpeg). Una capa de audio tiene **sus propias propiedades**, no las de imagen: **Ganancia** en dB (la onda de la barra la refleja), **Paneo**, **ecualizador** de tres bandas (agudos, medios, graves), **Mute (M)** y **Solo (S)**, y **FX** de reverberación y eco. Todos los valores se pueden animar con claves (cronómetro y ◆, también en las filas de propiedades de la línea de tiempo). El ejemplo del animatic trae una mezcla breve con sonidos reales: música ambiental, ambiente de escena y los «boings» de A y B recortados al cuadro exacto del bote, con la música bajando mientras hablan.
 
 Desde la pantalla de inicio se abre **«Ejemplo: Animatic con bocetos (A y B)»**: la historia de la pelota en seis planos dibujados como bocetos en mapa de bits (lápiz y marcador), con el Personaje A (roja) y el Personaje B (azul), sus textos, fundidos, cámara y el animatic ya creado.
@@ -108,6 +116,8 @@ Desde la pantalla de inicio se abre **«Ejemplo: Animatic con bocetos (A y B)»*
 
 El **animatic** es una composición con un clip vivo por plano, en el orden y con la duración de la línea de tiempo del storyboard,
 con sus transiciones (corte, fundido, fundido a negro, deslizar y empujar) y su cámara. La sala Animatic trae el visor estándar y la línea de tiempo de montaje; la línea de tiempo del storyboard (transporte, cabeza de reproducción en la regla, bordes de cada plano arrastrables y selector de transición) se puede elegir en su selector de editor; el animatic se rehace solo al cambiar duraciones, transiciones, cámara u orden, y si cambias un plano, el animatic lo refleja.
+
+Al crear el animatic se añaden dos tipos de capa de texto sobre los clips. La capa **Time Code** imprime el tiempo exacto en el visor y en el MP4, con las fuentes y los colores de la marca (Space Grotesk, crema sobre ink translúcido y naranja); en el panel N (Ítem) se elige el formato (`HH:MM:SS:FF`, `MM:SS:FF`, `SS:FF`, cuadros o segundos), si el tiempo es el de todo el animatic o el de dentro de cada plano, si las horas y los cuadros empiezan en 0 o en 1, el inicio (por ejemplo `01:00:00:00`), la duración total y el número de plano opcionales, la fuente, el tamaño, el anclaje, el margen y los colores. Los **subtítulos** salen del «Diálogo» de cada plano: una capa de Texto por plano, de toda su duración; si editas uno a mano, el animatic lo conserva y solo lo sigue en el tiempo.
 
 ![El animatic como composición de planos](docs/img/16-animatic-como-composicion-v2.png)
 
@@ -142,7 +152,7 @@ LeonToon está en construcción. Entre lo que todavía falta o no se ha probado 
 - La presión de **tableta gráfica** no se ha probado con hardware real, y la inclinación del lápiz no está disponible.
 - Los `.abr` exportados no se han abierto todavía en Photoshop.
 - La captura con **cámara real** en Stop Motion depende del dispositivo; las imágenes de este README usan una secuencia de fotos de referencia (`referencia/Sec_Ref_Stop_Motion`) en lugar de la cámara.
-- Pendientes: importar **video y audio** al montaje, herramienta Texto, rigging, luz y profundidad de campo en 3D, exportar con la cámara 3D.
+- Pendientes: importar **video y audio** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), rigging, luz y profundidad de campo en 3D, exportar con la cámara 3D.
 
 ## Documentación y desarrollo
 
