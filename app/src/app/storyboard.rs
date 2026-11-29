@@ -583,6 +583,17 @@ impl LeonApp {
         for i in 0..self.project.storyboard.len() {
             acc += self.panel_secs(i);
             if self.sbt_t < acc || i + 1 == self.project.storyboard.len() {
+                // Con un plano abierto en el visor, se muestra el que está bajo la cabeza (sin tocar el historial).
+                if i != self.sb_sel && self.panel_canvas() {
+                    self.close_panel();
+                    self.sb_sel = i;
+                    self.sb_base = self.project.stack.len();
+                    if self.project.open_panel(i, self.cl, self.frame) {
+                        self.reset_after_level_change();
+                        self.frame = 0;
+                        self.sb_detail = true;
+                    }
+                }
                 self.sb_sel = i;
                 break;
             }
