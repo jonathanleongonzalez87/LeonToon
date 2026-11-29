@@ -721,6 +721,15 @@ impl LeonApp {
                 ui.label(RichText::new("Opacidad").color(MU));
                 ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
             });
+            if layer.kind == LayerKind::Solid {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Color").color(MU));
+                    let mut rgb = [layer.solid[0], layer.solid[1], layer.solid[2]];
+                    if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                        layer.solid = [rgb[0], rgb[1], rgb[2], 255];
+                    }
+                });
+            }
         }
         // Espacio: 2D (fija al tamaño de la cámara) o 3D (eje Z, plano BG, MG o FG, animable ante la cámara).
         if layer.kind != LayerKind::Camera && layer.kind != LayerKind::Collection && !audio {
