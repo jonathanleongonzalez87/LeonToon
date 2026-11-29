@@ -7,7 +7,7 @@
 //!
 //! Todo lo que se cambia aquí se junta en una lista de acciones y se aplica al terminar de dibujar.
 
-use super::icons::{draw_eye, draw_lock, draw_pause, draw_play, icon_button, tri};
+use super::icons::{draw_eye, draw_first, draw_last, draw_lock, draw_loop, draw_next, draw_pause, draw_play, draw_prev, icon_button, tri};
 use super::shell::pill;
 use super::*;
 use crate::model::{Blend, XKey, LABELS};
@@ -349,7 +349,7 @@ impl LeonApp {
         self.breadcrumb_ui(&mut h);
         h.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new(format!("{} / {}", self.frame + 1, self.project.length)).size(11.5).color(TX).strong());
+            self.time_counter(ui, self.frame, self.project.length, 11.5);
             // Zoom: vertical (↕) y horizontal (↔); Alt + rueda y Ctrl + rueda hacen lo mismo con el puntero encima de la línea de tiempo.
             if ui.available_width() > 360.0 {
                 ui.spacing_mut().slider_width = 60.0;
@@ -358,10 +358,30 @@ impl LeonApp {
                 ui.add(egui::Slider::new(&mut self.mt.cell, CELL_MIN..=CELL_MAX).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
                 ui.label(RichText::new("↔").size(12.0).color(MU));
             }
+            // De derecha a izquierda: bucle, último, siguiente, reproducir, anterior y primero.
+            ui.spacing_mut().item_spacing.x = 1.0;
+            if icon_button(ui, 20.0, self.loop_play, "Bucle", draw_loop).clicked() {
+                self.loop_play = !self.loop_play;
+            }
+            if icon_button(ui, 20.0, false, "Último cuadro (Fin)", draw_last).clicked() {
+                self.playing = false;
+                self.frame = self.project.length.saturating_sub(1);
+            }
+            if icon_button(ui, 20.0, false, "Cuadro siguiente ( . )", draw_next).clicked() {
+                self.step(1);
+            }
             let playing = self.playing;
             if icon_button(ui, 20.0, playing, "Reproducir / pausa (Espacio)", move |p, r, c| if playing { draw_pause(p, r, c) } else { draw_play(p, r, c) }).clicked() {
                 self.toggle_play();
             }
+            if icon_button(ui, 20.0, false, "Cuadro anterior ( , )", draw_prev).clicked() {
+                self.step(-1);
+            }
+            if icon_button(ui, 20.0, false, "Primer cuadro (Inicio)", draw_first).clicked() {
+                self.playing = false;
+                self.frame = 0;
+            }
+            ui.spacing_mut().item_spacing.x = 4.0;
         });
         let rows = self.mt_rows();
         let left_w = self.mt_left_w();
@@ -955,20 +975,26 @@ impl LeonApp {
         }
         let ruler = Rect::from_min_size(Pos2::new(o.x + left_w, sy), Vec2::new(len as f32 * cell + 60.0, HEAD_H));
         painter.rect_filled(ruler, 0.0, BG3);
+        // Cada cuántos cuadros va una etiqueta para que el texto del código de tiempo no se pise.
+        let fps_u = self.project.fps.max(1);
+        let min_gap = if self.time_mode == super::timecode::TimeMode::Seconds { 44.0 } else { 70.0 };
+        let stride = [1, 2, 4, 6, 12, fps_u, fps_u * 2, fps_u * 5, fps_u * 10, fps_u * 30, fps_u * 60, fps_u * 300].into_iter().filter(|s| *s > 0).find(|s| *s as f32 * cell >= min_gap).unwrap_or(fps_u * 600);
         for f in f0..f1 {
             let x = tx(f);
             let maj = f % 4 == 0;
             painter.vline(x, (sy + HEAD_H - if maj { 8.0 } else { 4.0 })..=(sy + HEAD_H), stk(1.0, if maj { Color32::from_gray(0x88) } else { Color32::from_gray(0x55) }));
-            if f % 2 == 0 && f != frame && cell >= 9.0 {
-                painter.text(Pos2::new(x + 2.0, sy + 8.0), Align2::LEFT_CENTER, format!("{}", f + 1), FontId::proportional(9.5), MU);
+            let label_every = if self.time_mode == super::timecode::TimeMode::Frames { 2 } else { stride };
+            if f % label_every == 0 && f != frame && (cell >= 9.0 || label_every > 2) {
+                painter.text(Pos2::new(x + 2.0, sy + 8.0), Align2::LEFT_CENTER, self.ruler_text(f), FontId::proportional(9.5), MU);
             }
         }
         // Cabezal
         let hxp = tx(frame) + cell / 2.0;
         painter.vline(hxp, (sy)..=(o.y + HEAD_H + rows.len() as f32 * rh), stk(1.5, ACCENT));
-        let lab = Rect::from_center_size(Pos2::new(hxp, sy + HEAD_H / 2.0), Vec2::new(24.0, 15.0));
+        let head_text = if self.time_mode == super::timecode::TimeMode::Frames { format!("{}", frame + 1) } else { self.ruler_text(frame) };
+        let lab = Rect::from_center_size(Pos2::new(hxp, sy + HEAD_H / 2.0), Vec2::new(if self.time_mode == super::timecode::TimeMode::Frames { 24.0 } else { 74.0 }, 15.0));
         painter.rect_filled(lab, 3.0, ACCENT);
-        painter.text(lab.center(), Align2::CENTER_CENTER, format!("{}", frame + 1), FontId::proportional(10.0), ACCENT_INK);
+        painter.text(lab.center(), Align2::CENTER_CENTER, head_text, FontId::proportional(10.0), ACCENT_INK);
         // Clic o arrastre en la regla: mueve el cabezal.
         let rr = ui.interact(ruler.intersect(Rect::from_min_max(Pos2::new(clip.min.x.max(o.x + left_w), sy), Pos2::new(clip.max.x, sy + HEAD_H))), ui.id().with("mt_ruler"), Sense::click_and_drag());
         if rr.clicked() || rr.dragged() {

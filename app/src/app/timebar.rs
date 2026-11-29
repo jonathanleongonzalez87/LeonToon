@@ -61,7 +61,7 @@ impl LeonApp {
                 ui.add(egui::Slider::new(h, XS_ZOOM_MIN..=XS_ZOOM_MAX).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
                 ui.label(RichText::new("↔").size(12.0).color(MU));
             }
-            ui.label(RichText::new(format!("{} / {}", self.frame + 1, n)).size(12.0).color(TX).strong());
+            self.time_counter(ui, self.frame, n, 12.0);
             ui.spacing_mut().item_spacing.x = 1.0;
             let auto = self.obj_mode && matches!(self.tool, Tool::Select | Tool::RotateObj);
             let (dot, dot_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());

@@ -663,9 +663,10 @@ impl LeonApp {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let fps = self.project.fps.max(1) as f32;
                     if animatic {
-                        ui.label(RichText::new(format!("{:.1} / {:.1} s · cuadro {} de {}", self.frame as f32 / fps, n as f32 / fps, self.frame + 1, n)).size(12.0).color(TX));
+                        self.time_counter(ui, self.frame, n, 12.0);
                     } else {
-                        ui.label(RichText::new(format!("{:.1} / {:.1} s", self.sbt_t, total)).size(12.0).color(TX));
+                        let (cur, all) = ((self.sbt_t * fps_f).round() as u32, (total * fps_f).round() as u32);
+                        self.time_counter(ui, cur, all, 12.0);
                     }
                     ui.separator();
                 }
@@ -795,12 +796,18 @@ impl LeonApp {
             // Regla en segundos: clic o arrastre mueven la cabeza de reproducción.
             let ruler = Rect::from_min_size(rect.min, Vec2::new(width, ruler_h));
             painter.rect_filled(ruler, 0.0, BG3);
-            let step = if pps < 40.0 { 5 } else { 1 };
+            let min_gap = if self.time_mode == super::timecode::TimeMode::Timecode { 74.0 } else { 40.0 };
+            let step = [1u32, 2, 5, 10, 15, 30, 60, 120, 300, 600].into_iter().find(|s| *s as f32 * pps >= min_gap).unwrap_or(1200);
             let mut s = 0;
             while (s as f32) <= total + 1.0 {
                 let x = rect.min.x + s as f32 * pps;
                 painter.line_segment([Pos2::new(x, ruler.max.y - 7.0), Pos2::new(x, ruler.max.y)], stk(1.0, MU));
-                painter.text(Pos2::new(x + 3.0, ruler.min.y + 8.0), Align2::LEFT_CENTER, format!("{s} s"), FontId::proportional(10.0), MU);
+                let label = match self.time_mode {
+                    super::timecode::TimeMode::Timecode => self.tc(s * fps as u32),
+                    super::timecode::TimeMode::Frames => format!("{}", s * fps as u32 + 1),
+                    super::timecode::TimeMode::Seconds => format!("{s} s"),
+                };
+                painter.text(Pos2::new(x + 3.0, ruler.min.y + 8.0), Align2::LEFT_CENTER, label, FontId::proportional(10.0), MU);
                 s += step;
             }
             let rresp = ui.interact(ruler, id.with("sbt_ruler"), Sense::click_and_drag());

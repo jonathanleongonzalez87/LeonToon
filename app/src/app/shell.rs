@@ -701,7 +701,7 @@ impl LeonApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(format!("LeonToon {}  |  Windows", env!("CARGO_PKG_VERSION"))).size(11.0).color(MU));
                     ui.add_space(12.0);
-                    ui.label(RichText::new(format!("Capa: {}  |  Cuadro {}", self.layer().name, self.frame + 1)).size(11.0).color(MU));
+                    ui.label(RichText::new(format!("Capa: {}  |  {}", self.layer().name, self.frame_text(self.frame))).size(11.0).color(MU));
                 });
             });
         });
