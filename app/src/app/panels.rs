@@ -862,6 +862,9 @@ impl LeonApp {
                 if self.layer().kind == LayerKind::TimeCode {
                     self.timecode_panel(ui);
                 }
+                if self.layer().kind == LayerKind::Text {
+                    self.text_panel(ui);
+                }
                 if self.layer().kind == LayerKind::Solid {
                     panel_header(ui, "Color de fondo");
                     let cl = self.cl;
