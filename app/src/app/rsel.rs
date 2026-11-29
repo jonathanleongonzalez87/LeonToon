@@ -5,13 +5,15 @@ use super::*;
 use std::sync::Arc;
 use tiny_skia::Pixmap;
 
-/// Arrastre de una zona: la capa sin la zona, la zona levantada y dónde empezó.
+/// Gesto sobre una zona levantada: la capa sin la zona, la zona original y la transformación acumulada (mover, escalar, girar).
 pub(super) struct RDrag {
     base: crate::raster::Raster,
     float: Pixmap,
-    org: [i32; 2],
-    start: [f32; 2],
+    xf: tiny_skia::Transform,
 }
+
+const HANDLE_PX: f32 = 9.0;
+const ROT_PX: f32 = 26.0;
 
 fn region(r: &crate::raster::Raster, b: [i32; 4]) -> Option<Pixmap> {
     let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
@@ -56,18 +58,41 @@ impl LeonApp {
         self.project.layers[self.cl].drawing_at_mut(f)?.raster.as_mut().map(Arc::make_mut)
     }
 
-    /// Pulsar con la Selección en una capa de mapa de bits: arrastrar la zona o empezar otra.
-    pub(super) fn rsel_begin(&mut self, p: [f32; 2]) -> Gesture {
+    /// Levanta la zona: la quita de la capa y la deja lista para transformarla.
+    fn rsel_lift(&mut self, b: [i32; 4]) -> bool {
+        let lifted = self.raster_mut().and_then(|r| {
+            let float = region(r, b)?;
+            let mut base = r.clone();
+            clear(&mut base, b);
+            Some((base, float))
+        });
+        match lifted {
+            Some((base, float)) => {
+                self.rdrag = Some(RDrag { base, float, xf: tiny_skia::Transform::from_translate(b[0] as f32, b[1] as f32) });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Pulsar con la Selección en una capa de mapa de bits: asas de la zona (girar, escalar), arrastrarla o empezar otra.
+    pub(super) fn rsel_begin(&mut self, p: [f32; 2], shift: bool) -> Gesture {
         if let Some(b) = self.rsel_rect() {
-            if p[0] >= b[0] as f32 && p[0] < b[2] as f32 && p[1] >= b[1] as f32 && p[1] < b[3] as f32 && !self.layer().locked {
-                let lifted = self.raster_mut().and_then(|r| {
-                    let float = region(r, b)?;
-                    let mut base = r.clone();
-                    clear(&mut base, b);
-                    Some((base, float))
-                });
-                if let Some((base, float)) = lifted {
-                    self.rdrag = Some(RDrag { base, float, org: [b[0], b[1]], start: p });
+            if !self.layer().locked {
+                let tol = HANDLE_PX / self.view_scale();
+                let (bf, c) = ([b[0] as f32, b[1] as f32, b[2] as f32, b[3] as f32], [(b[0] + b[2]) as f32 * 0.5, (b[1] + b[3]) as f32 * 0.5]);
+                let near = |q: [f32; 2]| (q[0] - p[0]).abs() <= tol && (q[1] - p[1]).abs() <= tol;
+                let rot = [c[0], bf[1] - ROT_PX / self.view_scale()];
+                let corners = [[bf[0], bf[1]], [bf[2], bf[1]], [bf[2], bf[3]], [bf[0], bf[3]]];
+                if near(rot) && self.rsel_lift(b) {
+                    return Gesture::SelRotate { center: c, last: (p[1] - c[1]).atan2(p[0] - c[0]) };
+                }
+                for (i, q) in corners.iter().enumerate() {
+                    if near(*q) && self.rsel_lift(b) {
+                        return Gesture::SelScale { anchor: corners[(i + 2) % 4], last: p, keep: !shift };
+                    }
+                }
+                if p[0] >= bf[0] && p[0] < bf[2] && p[1] >= bf[1] && p[1] < bf[3] && self.rsel_lift(b) {
                     return Gesture::Move { last: p };
                 }
             }
@@ -75,22 +100,68 @@ impl LeonApp {
         Gesture::Marquee { start: p, cur: p, add: false }
     }
 
-    /// Sigue el arrastre de la zona levantada.
-    pub(super) fn rsel_move(&mut self, p: [f32; 2]) {
-        let Some(d) = self.rdrag.take() else { return };
-        let nx = d.org[0] + (p[0] - d.start[0]).round() as i32;
-        let ny = d.org[1] + (p[1] - d.start[1]).round() as i32;
-        let (w, h) = (d.float.width() as i32, d.float.height() as i32);
-        let paint = tiny_skia::PixmapPaint::default();
+    /// Redibuja la capa con la zona transformada y deja la caja de la zona alrededor del resultado.
+    fn rsel_redraw(&mut self, d: RDrag) {
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        // Un simple desplazamiento va a píxeles enteros para no desenfocar.
+        let xf = if d.xf.is_translate() { tiny_skia::Transform::from_translate(d.xf.tx.round(), d.xf.ty.round()) } else { d.xf };
+        let (fw, fh) = (d.float.width() as f32, d.float.height() as f32);
+        let mut pts = [tiny_skia::Point::from_xy(0.0, 0.0), tiny_skia::Point::from_xy(fw, 0.0), tiny_skia::Point::from_xy(fw, fh), tiny_skia::Point::from_xy(0.0, fh)];
+        xf.map_points(&mut pts);
+        let min = |f: fn(&tiny_skia::Point) -> f32| pts.iter().map(f).fold(f32::MAX, f32::min);
+        let max = |f: fn(&tiny_skia::Point) -> f32| pts.iter().map(f).fold(f32::MIN, f32::max);
+        let b = [min(|p| p.x).floor() as i32, min(|p| p.y).floor() as i32, max(|p| p.x).ceil() as i32, max(|p| p.y).ceil() as i32];
         if let Some(r) = self.raster_mut() {
             r.edit(|pm| {
                 pm.data_mut().copy_from_slice(&d.base.data);
-                pm.draw_pixmap(nx, ny, d.float.as_ref(), &paint, tiny_skia::Transform::identity(), None);
+                pm.draw_pixmap(0, 0, d.float.as_ref(), &paint, xf, None);
             });
             self.changed = true;
         }
-        self.rsel = Some((self.layer().name.clone(), [nx, ny, nx + w, ny + h]));
+        self.rsel = Some((self.layer().name.clone(), b));
         self.rdrag = Some(d);
+    }
+
+    /// Sigue el arrastre de la zona levantada.
+    pub(super) fn rsel_move(&mut self, last: [f32; 2], p: [f32; 2]) {
+        let Some(mut d) = self.rdrag.take() else { return };
+        d.xf = d.xf.post_translate(p[0] - last[0], p[1] - last[1]);
+        self.rsel_redraw(d);
+    }
+
+    /// Escalar o girar la zona levantada; devuelve el gesto actualizado.
+    pub(super) fn rsel_xform(&mut self, g: Gesture, p: [f32; 2]) -> Gesture {
+        let Some(mut d) = self.rdrag.take() else { return g };
+        let out = match g {
+            Gesture::SelScale { anchor, last, keep } => {
+                let (dx0, dy0) = (last[0] - anchor[0], last[1] - anchor[1]);
+                let (dx1, dy1) = (p[0] - anchor[0], p[1] - anchor[1]);
+                let (sx, sy) = if keep {
+                    let l0 = (dx0 * dx0 + dy0 * dy0).sqrt();
+                    let s = if l0 > 1e-3 { (dx1 * dx1 + dy1 * dy1).sqrt() / l0 } else { 1.0 };
+                    (s, s)
+                } else {
+                    let q = |a: f32, b: f32| if a.abs() > 1e-3 { b / a } else { 1.0 };
+                    (q(dx0, dx1), q(dy0, dy1))
+                };
+                if sx.abs() > 0.01 && sy.abs() > 0.01 && ((sx - 1.0).abs() > 1e-5 || (sy - 1.0).abs() > 1e-5) {
+                    let delta = tiny_skia::Transform::from_translate(-anchor[0], -anchor[1]).post_scale(sx, sy).post_translate(anchor[0], anchor[1]);
+                    d.xf = d.xf.post_concat(delta);
+                }
+                Gesture::SelScale { anchor, last: p, keep }
+            }
+            Gesture::SelRotate { center, last } => {
+                let a = (p[1] - center[1]).atan2(p[0] - center[0]);
+                let deg = (a - last).to_degrees();
+                if deg.abs() > 1e-4 {
+                    d.xf = d.xf.post_concat(tiny_skia::Transform::from_rotate_at(deg, center[0], center[1]));
+                }
+                Gesture::SelRotate { center, last: a }
+            }
+            other => other,
+        };
+        self.rsel_redraw(d);
+        out
     }
 
     pub(super) fn rsel_finish(&mut self, start: [f32; 2], cur: [f32; 2]) {
@@ -154,5 +225,14 @@ impl LeonApp {
         for i in 0..4 {
             p.extend(Shape::dashed_line(&[c[i], c[(i + 1) % 4]], stk(1.0, ACCENT), 5.0, 4.0));
         }
+        for q in c {
+            p.rect_filled(Rect::from_center_size(q, Vec2::splat(8.0)), 1.0, Color32::WHITE);
+            p.rect_stroke(Rect::from_center_size(q, Vec2::splat(8.0)), 1.0, stk(1.0, ACCENT), EStrokeKind::Inside);
+        }
+        let top = map([(b[0] + b[2]) as f32 * 0.5, b[1] as f32]);
+        let rot = map([(b[0] + b[2]) as f32 * 0.5, b[1] as f32 - ROT_PX / self.view_scale()]);
+        p.line_segment([top, rot], stk(1.0, ACCENT));
+        p.circle_filled(rot, 5.0, Color32::WHITE);
+        p.circle_stroke(rot, 5.0, stk(1.2, ACCENT));
     }
 }
