@@ -1,6 +1,8 @@
-# Pendientes (25-26 de noviembre de 2026)
+# Pendientes (28 de noviembre de 2026)
 
-Estado: versión **0.4.0** publicada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
+Estado: versión **0.5.0** publicada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
+
+Hecho en 0.5.0: pegar imágenes y selección de píxeles (mover, escalar, girar), capa sólida, reproducción y código de tiempo en las líneas de tiempo, capa Time Code, subtítulos del animatic, título del PDF.
 
 ## Siguiente
 1. **VU de audio (#159)**: que el rojo exija varias muestras seguidas sobre 0 dBFS (o más de 0,5 dB de exceso) en vez de una sola; rango del deslizador de ganancia a −24…+12 dB.
