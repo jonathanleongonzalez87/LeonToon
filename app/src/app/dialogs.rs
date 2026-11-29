@@ -11,6 +11,7 @@ impl LeonApp {
         self.new_dialog(ctx);
         self.help_window(ctx);
         self.about_window(ctx);
+        self.pdf_dialog_window(ctx);
     }
 
     /// Menú flotante «Agregar capa» (Mayús+A): 7 tipos de capa.

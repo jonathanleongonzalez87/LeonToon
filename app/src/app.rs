@@ -426,6 +426,9 @@ pub struct LeonApp {
     picked_owner: Option<(usize, u32)>,
     /// Zona elegida en una capa de mapa de bits (capa y rectángulo en píxeles) y su arrastre.
     rsel: Option<(String, [i32; 4])>,
+    /// Título del PDF del storyboard (vacío = el nombre del proyecto) y el texto del diálogo de exportar.
+    pdf_title: String,
+    pdf_dialog: Option<String>,
     rdrag: Option<rsel::RDrag>,
     pal_sel: usize,
     swatch_sel: Option<usize>,
@@ -827,6 +830,8 @@ impl LeonApp {
             picked: Vec::new(),
             picked_owner: None,
             rsel: None,
+            pdf_title: String::new(),
+            pdf_dialog: None,
             rdrag: None,
             pal_sel: 2,
             swatch_sel: None,
