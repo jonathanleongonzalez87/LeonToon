@@ -629,6 +629,32 @@ pub enum LayerKind {
     TimeCode,
 }
 
+/// Propiedades de una capa de Texto (los subtítulos del animatic son capas de Texto generadas desde el «Diálogo» de cada plano).
+#[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct TextParams {
+    pub text: String,
+    /// 0 Space Grotesk, 1 Inter.
+    pub font: u8,
+    pub size: f32,
+    /// Anclaje en la escena, de 0 a 8 por filas (7 = abajo en el centro).
+    pub anchor: u8,
+    pub margin: [f32; 2],
+    pub color: Rgba,
+    /// Fondo de la caja (el cuarto valor es su opacidad).
+    pub bg: Rgba,
+    /// Si es un subtítulo generado: la composición del plano del que sale (o un número alto si el plano no tiene composición).
+    pub panel: Option<u64>,
+    /// Editado a mano: al rehacer el animatic no se vuelve a generar.
+    pub edited: bool,
+}
+
+impl Default for TextParams {
+    fn default() -> Self {
+        TextParams { text: String::new(), font: 1, size: 40.0, anchor: 7, margin: [60.0, 56.0], color: [255, 255, 255, 255], bg: [0x26, 0x26, 0x26, 170], panel: None, edited: false }
+    }
+}
+
 /// Formato del tiempo que imprime una capa Time Code.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
 pub enum TcFormat {
@@ -845,7 +871,7 @@ impl LayerKind {
     }
     /// Se crean y se guardan, pero aún no se dibujan ni actúan en la escena (necesitan 3D o texto).
     pub fn pending(self) -> bool {
-        matches!(self, LayerKind::Text | LayerKind::Light | LayerKind::Null)
+        matches!(self, LayerKind::Light | LayerKind::Null)
     }
 }
 
@@ -882,6 +908,9 @@ pub struct Layer {
     /// Propiedades del Time Code (solo en capas Time Code).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tc: Option<TimeCodeParams>,
+    /// Propiedades del texto (solo en capas de Texto).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextParams>,
     /// Referencia a la carpeta de la secuencia (solo en capas Stop Motion).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopmotion: Option<crate::stopmotion::SmRef>,
@@ -948,6 +977,7 @@ impl Layer {
             legacy_xform: BTreeMap::new(),
             audio: None,
             tc: None,
+            text: None,
             stopmotion: None,
             in_f: 0,
             out_f: None,
@@ -2013,6 +2043,34 @@ impl Project {
         self.stack.last().map_or(false, |lv| named(lv.comp_id)) || self.layers.iter().any(|l| l.kind == LayerKind::Precomp && l.precomp.map_or(false, named))
     }
 
+    /// Subtítulos del animatic: una capa de Texto por plano con «Diálogo», que dura todo el plano. Los que se editaron a mano
+    /// (`edited`) se conservan y solo siguen al plano en el tiempo; el resto se vuelve a generar desde el «Diálogo».
+    pub fn merge_subtitles(&self, old: &[Layer]) -> Vec<Layer> {
+        let fps = self.fps.max(1);
+        let mut out = Vec::new();
+        let mut start = 0u32;
+        for (i, pn) in self.storyboard.iter().enumerate() {
+            let len = crate::animatic::panel_frames(pn, fps);
+            let key = pn.comp.unwrap_or(u64::MAX - i as u64);
+            let prev = old.iter().find(|l| l.kind == LayerKind::Text && l.text.as_ref().map_or(false, |t| t.panel == Some(key)));
+            if let Some(l) = prev.filter(|l| l.text.as_ref().map_or(false, |t| t.edited)) {
+                let mut k = l.clone();
+                k.in_f = start;
+                k.out_f = Some(start + len - 1);
+                out.push(k);
+            } else if !pn.dialogue.trim().is_empty() {
+                let mut l = Layer::new(format!("Subtítulo {}", pn.label(i)));
+                l.kind = LayerKind::Text;
+                l.text = Some(TextParams { text: pn.dialogue.trim().to_string(), panel: Some(key), ..Default::default() });
+                l.in_f = start;
+                l.out_f = Some(start + len - 1);
+                out.push(l);
+            }
+            start += len;
+        }
+        out
+    }
+
     /// Rehace las capas del animatic con los planos tal como están ahora (duraciones, transiciones, cámara y orden), tanto si está
     /// abierto para editarlo como si es una capa de la composición actual. Devuelve false si no hay animatic que rehacer.
     pub fn refresh_animatic(&mut self) -> bool {
@@ -2023,7 +2081,9 @@ impl Project {
         let open = self.stack.last().map_or(false, |lv| self.comp(lv.comp_id).map_or(false, |c| c.name == crate::animatic::NAME));
         if open {
             let audio: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::Audio).cloned().collect();
-            let tcs: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::TimeCode).cloned().collect();
+            let mut tcs: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::TimeCode || (l.kind == LayerKind::Text && l.text.as_ref().map_or(true, |t| t.panel.is_none()))).cloned().collect();
+            let subs = self.merge_subtitles(&self.layers);
+            tcs.extend(subs);
             self.layers = tcs;
             self.layers.extend(built.layers);
             self.layers.extend(audio);
@@ -2049,10 +2109,12 @@ impl Project {
             if self.stack.iter().any(|lv| lv.comp_id == id) {
                 return None;
             }
+            let subs = self.merge_subtitles(&self.comp(id)?.layers);
             let c = self.comps.iter_mut().find(|c| c.id == id)?;
             // Los audios que se pusieron en el animatic se conservan al rehacer los clips.
             let audio: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::Audio).cloned().collect();
-            let tcs: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::TimeCode).cloned().collect();
+            let mut tcs: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::TimeCode || (l.kind == LayerKind::Text && l.text.as_ref().map_or(true, |t| t.panel.is_none()))).cloned().collect();
+            tcs.extend(subs);
             c.layers = tcs;
             c.layers.extend(built.layers);
             c.layers.extend(audio);
@@ -2065,6 +2127,11 @@ impl Project {
         let id = self.next_comp_id();
         // Un animatic nuevo trae su capa Time Code, arriba de todo.
         let mut layers = built.layers;
+        let mut subs = self.merge_subtitles(&[]);
+        subs.reverse();
+        for s in subs {
+            layers.insert(0, s);
+        }
         let mut tc = Layer::new("Time Code");
         tc.kind = LayerKind::TimeCode;
         tc.tc = Some(TimeCodeParams::default());
@@ -2849,6 +2916,26 @@ mod tests {
         let pi = p.precompose(&[1]).unwrap();
         let comp = p.comp(p.layers[pi].precomp.unwrap()).unwrap();
         assert!(comp.layers[0].parent.is_none());
+    }
+
+    #[test]
+    fn los_subtitulos_salen_del_dialogo_y_los_editados_a_mano_se_conservan() {
+        let mut p = layers_named(&["a"]);
+        p.storyboard = (1..=3).map(|i| Panel { title: format!("P{i}"), dur: 1.0, dialogue: if i == 2 { String::new() } else { format!("Hola {i}") }, ..Default::default() }).collect();
+        p.set_animatic(crate::animatic::build(&p.storyboard.clone(), 24)).unwrap();
+        let id = p.layers[0].precomp.unwrap();
+        let subs = |p: &Project| p.comp(id).unwrap().layers.iter().filter(|l| l.kind == LayerKind::Text).map(|l| (l.text.clone().unwrap().text, l.in_f, l.out_f)).collect::<Vec<_>>();
+        assert_eq!(subs(&p), vec![("Hola 1".to_string(), 0, Some(23)), ("Hola 3".to_string(), 48, Some(71))]);
+        // Se edita a mano el primero y se cambia el diálogo de los dos: el editado se queda, el otro se regenera.
+        let c = p.comps.iter_mut().find(|c| c.id == id).unwrap();
+        let t = c.layers.iter_mut().find(|l| l.kind == LayerKind::Text).unwrap().text.as_mut().unwrap();
+        t.text = "A mano".into();
+        t.edited = true;
+        p.storyboard[0].dialogue = "Nuevo 1".into();
+        p.storyboard[2].dialogue = "Nuevo 3".into();
+        p.storyboard[0].dur = 2.0;
+        p.set_animatic(crate::animatic::build(&p.storyboard.clone(), 24)).unwrap();
+        assert_eq!(subs(&p), vec![("A mano".to_string(), 0, Some(47)), ("Nuevo 3".to_string(), 72, Some(95))]);
     }
 
     #[test]

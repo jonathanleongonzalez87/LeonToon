@@ -257,6 +257,9 @@ impl LeonApp {
             if layer.kind == LayerKind::TimeCode && !blended {
                 self.paint_timecode(painter, layer, f, &map, alpha);
             }
+            if layer.kind == LayerKind::Text && !blended {
+                self.paint_text_layer(painter, layer, &map, alpha);
+            }
             if layer.kind == LayerKind::StopMotion && !blended {
                 self.paint_stopmotion(painter, li, layer, origin, z, f, alpha, live, op);
             }
@@ -421,24 +424,18 @@ thread_local! {
 }
 
 impl LeonApp {
-    /// Dibuja la capa Time Code igual que la exportación: la misma caja, subida como textura (se guarda mientras el texto no cambie).
-    fn paint_timecode(&self, painter: &egui::Painter, layer: &Layer, f: u32, map: &dyn Fn([f32; 2]) -> Pos2, alpha: f32) {
-        use std::hash::{Hash, Hasher};
-        let par = layer.tc.unwrap_or_default();
-        let runs = crate::tcdraw::runs(&self.project, layer, f);
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        runs.hash(&mut h);
-        (par.font, par.size.to_bits(), par.bg, par.anchor).hash(&mut h);
-        let key = h.finish();
+    /// Dibuja una caja de texto (Time Code o subtítulo) igual que la exportación: la misma imagen, subida como textura
+    /// (se guarda mientras el texto no cambie).
+    fn paint_box(&self, painter: &egui::Painter, key: u64, make: &dyn Fn() -> Option<tiny_skia::Pixmap>, place: &dyn Fn(f32, f32) -> (f32, f32), map: &dyn Fn([f32; 2]) -> Pos2, alpha: f32) {
         let ctx = painter.ctx();
         let now = ctx.cumulative_pass_nr();
         let Some((id, w, hh)) = TC_TEX.with(|c| {
             let mut c = c.borrow_mut();
             c.retain(|_, v| now.saturating_sub(v.1) < 600);
             if !c.contains_key(&key) {
-                let bx = crate::tcdraw::render_box(&par, &runs)?;
+                let bx = make()?;
                 let img = egui::ColorImage::from_rgba_premultiplied([bx.width() as usize, bx.height() as usize], bx.data());
-                c.insert(key, (ctx.load_texture("timecode", img, egui::TextureOptions::LINEAR), now));
+                c.insert(key, (ctx.load_texture("textbox", img, egui::TextureOptions::LINEAR), now));
             }
             let e = c.get_mut(&key)?;
             e.1 = now;
@@ -447,8 +444,27 @@ impl LeonApp {
         }) else {
             return;
         };
-        let (x, y) = crate::tcdraw::place(&par, w as f32, hh as f32, self.project.width as f32, self.project.height as f32);
+        let (x, y) = place(w as f32, hh as f32);
         paint_tex_quad(painter, id, w, hh, &|q| map([q[0] + x, q[1] + y]), alpha);
+    }
+
+    fn paint_timecode(&self, painter: &egui::Painter, layer: &Layer, f: u32, map: &dyn Fn([f32; 2]) -> Pos2, alpha: f32) {
+        use std::hash::{Hash, Hasher};
+        let par = layer.tc.unwrap_or_default();
+        let runs = crate::tcdraw::runs(&self.project, layer, f);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (0u8, &runs, par.font, par.size.to_bits(), par.bg).hash(&mut h);
+        let (sw, sh) = (self.project.width as f32, self.project.height as f32);
+        self.paint_box(painter, h.finish(), &|| crate::tcdraw::render_box(&par, &runs), &|w, hh| crate::tcdraw::place(&par, w, hh, sw, sh), map, alpha);
+    }
+
+    fn paint_text_layer(&self, painter: &egui::Painter, layer: &Layer, map: &dyn Fn([f32; 2]) -> Pos2, alpha: f32) {
+        use std::hash::{Hash, Hasher};
+        let Some(par) = layer.text.as_ref().filter(|p| !p.text.trim().is_empty()) else { return };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (1u8, &par.text, par.font, par.size.to_bits(), par.color, par.bg).hash(&mut h);
+        let (sw, sh) = (self.project.width as f32, self.project.height as f32);
+        self.paint_box(painter, h.finish(), &|| crate::tcdraw::render_text(par, sw), &|w, hh| crate::tcdraw::place_at(par.anchor, par.margin, w, hh, sw, sh), map, alpha);
     }
 
     /// Mantiene al día la textura del trazo del motor de pinceles (solo sube la zona nueva).

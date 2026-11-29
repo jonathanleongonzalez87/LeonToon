@@ -201,6 +201,7 @@ impl LeonApp {
         }
         match kind {
             LayerKind::TimeCode => l.tc = Some(crate::model::TimeCodeParams::default()),
+            LayerKind::Text => l.text = Some(crate::model::TextParams { text: "Texto".into(), anchor: 4, ..Default::default() }),
             LayerKind::Camera => {
                 l.is3d = true;
                 l.depth = -crate::model::CAM_DIST;

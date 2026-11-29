@@ -503,7 +503,7 @@ impl LeonApp {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (self.project.fps, self.project.width, self.project.storyboard.len()).hash(&mut h);
         for p in &self.project.storyboard {
-            (p.dur.to_bits(), &p.trans, &p.title, p.comp).hash(&mut h);
+            (p.dur.to_bits(), &p.trans, &p.title, p.comp, &p.dialogue).hash(&mut h);
             match p.cam {
                 Some(c) => {
                     for v in [c.s0, c.x0, c.y0, c.s1, c.x1, c.y1] {
