@@ -772,8 +772,8 @@ impl LeonApp {
                 self.gesture = Some(Gesture::Erase { last: p });
             }
             Some(Gesture::Move { last }) if self.rdrag.is_some() => {
-                self.rsel_move(p);
-                self.gesture = Some(Gesture::Move { last });
+                self.rsel_move(last, p);
+                self.gesture = Some(Gesture::Move { last: p });
             }
             Some(Gesture::Move { last }) => {
                 let (dx, dy) = (p[0] - last[0], p[1] - last[1]);
@@ -887,7 +887,7 @@ impl LeonApp {
                 }
             }
             Some(Gesture::Marquee { start, cur, add }) => self.select_finish(start, cur, add),
-            Some(Gesture::Move { .. }) => self.rdrag = None,
+            Some(Gesture::Move { .. } | Gesture::SelScale { .. } | Gesture::SelRotate { .. }) => self.rdrag = None,
             _ => {}
         }
         if let Some(pre) = self.pre.take() {

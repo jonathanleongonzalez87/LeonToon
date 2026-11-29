@@ -44,7 +44,7 @@ impl LeonApp {
     /// Qué hacer al pulsar con la Selección en el punto `p` (del dibujo).
     pub(super) fn select_begin(&mut self, p: [f32; 2], shift: bool, command: bool) -> Gesture {
         if self.layer().kind == LayerKind::Bitmap {
-            return self.rsel_begin(p);
+            return self.rsel_begin(p, shift);
         }
         self.validate_pick();
         // Con una curva de nodos elegida, un clic en un nodo o tirador lo edita antes que mover el trazo.
@@ -109,6 +109,9 @@ impl LeonApp {
     }
 
     pub(super) fn select_continue(&mut self, g: Gesture, p: [f32; 2]) -> Gesture {
+        if self.rdrag.is_some() && matches!(g, Gesture::SelScale { .. } | Gesture::SelRotate { .. }) {
+            return self.rsel_xform(g, p);
+        }
         match g {
             Gesture::Marquee { start, add, .. } => Gesture::Marquee { start, cur: p, add },
             Gesture::SelScale { anchor, last, keep } => {
