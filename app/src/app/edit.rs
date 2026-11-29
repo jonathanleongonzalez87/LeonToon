@@ -425,6 +425,10 @@ impl LeonApp {
     }
 
     pub(super) fn toggle_play(&mut self) {
+        if self.room_kind() == RoomKind::Story {
+            self.toggle_story_play();
+            return;
+        }
         self.playing = !self.playing;
         self.play_accum = 0.0;
         let (a, b) = self.play_bounds();
@@ -453,6 +457,10 @@ impl LeonApp {
     }
 
     pub(super) fn advance_playback(&mut self, ctx: &egui::Context) {
+        if self.room_kind() == RoomKind::Story {
+            self.advance_story(ctx);
+            return;
+        }
         if !self.playing {
             // Cualquier forma de parar (pausa, cuadro a cuadro, salto) calla el audio.
             if self.audio.on {
@@ -917,7 +925,7 @@ impl LeonApp {
             self.space_panned = false;
         }
         let story = self.room_kind().def().story && !self.panel_canvas();
-        if !space && self.space_down && !self.space_panned && !story {
+        if !space && self.space_down && !self.space_panned && (!story || self.room_kind() == RoomKind::Story) {
             self.toggle_play();
         }
         self.space_down = space;

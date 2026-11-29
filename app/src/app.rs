@@ -410,6 +410,8 @@ pub struct LeonApp {
     /// Línea de tiempo del storyboard: píxeles por segundo, cabeza de reproducción (s) y plano que se arrastra para reordenarlo.
     sbt_pps: f32,
     sbt_t: f32,
+    /// Reproduciendo la línea de tiempo del storyboard (sala Storyboard).
+    story_playing: bool,
     sbt_drag: Option<usize>,
     /// Firma de los planos la última vez que se miró si había que rehacer el animatic (None = recién abierto: solo se anota).
     anim_sig: Option<u64>,
@@ -818,6 +820,7 @@ impl LeonApp {
             sb_fit: false,
             sbt_pps: 170.0,
             sbt_t: 0.0,
+            story_playing: false,
             sbt_drag: None,
             anim_sig: None,
             sb_drag: None,
