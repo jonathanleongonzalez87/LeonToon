@@ -429,15 +429,51 @@ impl LeonApp {
     }
     /// Exporta el storyboard a PDF: pide dónde guardarlo y escribe una hoja A4 por cada seis planos.
     pub(super) fn export_storyboard_pdf(&mut self) {
-        let name = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| format!("{}_storyboard.pdf", s.to_string_lossy())).unwrap_or_else(|| "storyboard.pdf".into());
-        if let Some(path) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name).save_file() {
+        self.pdf_dialog = Some(self.pdf_title_or_default());
+    }
+
+    /// Título del PDF: el escrito por la persona o, si no hay, el nombre del proyecto.
+    pub(super) fn pdf_title_or_default(&self) -> String {
+        let t = self.pdf_title.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+        self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Sin título".into())
+    }
+
+    /// Ventana que pide el título y luego el archivo donde guardar el PDF.
+    pub(super) fn pdf_dialog_window(&mut self, ctx: &egui::Context) {
+        let Some(mut title) = self.pdf_dialog.take() else { return };
+        let (mut go, mut cancel) = (false, false);
+        egui::Window::new("Exportar storyboard a PDF").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label("Título (sale en la cabecera de cada página):");
+            let r = ui.add(egui::TextEdit::singleline(&mut title).desired_width(320.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                go = true;
+            }
+            ui.horizontal(|ui| {
+                go |= pill(ui, "Exportar…", true).clicked();
+                cancel = pill(ui, "Cancelar", false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+        });
+        if cancel {
+            return;
+        }
+        if !go {
+            self.pdf_dialog = Some(title);
+            return;
+        }
+        self.pdf_title = if title.trim().is_empty() { String::new() } else { title.trim().to_string() };
+        let shown = self.pdf_title_or_default();
+        let file = format!("{}_storyboard.pdf", self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or(shown));
+        if let Some(path) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(file).save_file() {
             self.write_storyboard_pdf(&path);
         }
     }
 
     /// Escribe el PDF del storyboard en `path` y avisa del resultado.
     pub(super) fn write_storyboard_pdf(&mut self, path: &std::path::Path) {
-        let title = self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Storyboard".into());
+        let title = self.pdf_title_or_default();
         // Se exporta la composición principal aunque se esté dentro de un plano.
         let root = self.project.root_clone();
         match crate::pdf::storyboard_pdf(&root, &title).and_then(|bytes| std::fs::write(path, bytes).map(|_| ()).map_err(|e| e.to_string())) {
@@ -969,6 +1005,11 @@ impl LeonApp {
                 self.checkpoint();
                 self.project.renumber_panels(1);
             }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Título del PDF").color(MU));
+            let hint = self.pdf_title_or_default();
+            ui.add(egui::TextEdit::singleline(&mut self.pdf_title).hint_text(hint).desired_width(150.0));
         });
         if pill(ui, "Exportar storyboard a PDF", true).on_hover_text("Hojas A4 con la miniatura de cada plano y sus textos").clicked() {
             self.export_storyboard_pdf();
