@@ -786,7 +786,15 @@ impl LeonApp {
         }
         let pps = self.sbt_pps;
         let vz = self.sbt_vz;
-        egui::ScrollArea::both().id_salt("sb_timeline").auto_shrink([false, false]).show(ui, |ui| {
+        let mut sa = egui::ScrollArea::both().id_salt("sb_timeline").auto_shrink([false, false]);
+        let (prev_pps, prev_off, prev_w) = self.sbt_prev;
+        if prev_pps > 0.0 && (pps - prev_pps).abs() > 1e-4 {
+            // El zoom cambió: la cabeza se queda donde estaba en pantalla (o, si no se veía, se centra).
+            let screen = head_t * prev_pps - prev_off;
+            let off = if screen >= 0.0 && screen <= prev_w { prev_off + head_t * (pps - prev_pps) } else { head_t * pps - prev_w * 0.5 };
+            sa = sa.horizontal_scroll_offset(off.max(0.0));
+        }
+        let sa_out = sa.show(ui, |ui| {
             let (ruler_h, cam_h, trans_h) = (20.0, 20.0, 24.0);
             let clip_h = ((ui.available_height() - ruler_h - cam_h - trans_h - 18.0).clamp(46.0, 120.0) * vz).clamp(30.0, 360.0);
             let width = (total * pps + 120.0).max(ui.available_width());
@@ -951,6 +959,7 @@ impl LeonApp {
                 ui.scroll_to_rect(Rect::from_center_size(Pos2::new(px, rect.center().y), Vec2::new(160.0, 10.0)), None);
             }
         });
+        self.sbt_prev = (pps, sa_out.state.offset.x, sa_out.inner_rect.width());
         if let Some(t) = set_t {
             if animatic {
                 self.playing = false;

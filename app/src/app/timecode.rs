@@ -53,10 +53,10 @@ impl LeonApp {
         let fps = self.project.fps.max(1) as f32;
         let text = match self.time_mode {
             TimeMode::Timecode => format!("{} / {}", self.tc(frame), self.tc(total)),
-            TimeMode::Frames => format!("{} / {}", frame + 1, total),
-            TimeMode::Seconds => format!("{:.2} / {:.2} s", frame as f32 / fps, total as f32 / fps),
+            TimeMode::Frames => format!("{:>5} / {:>5}", frame + 1, total),
+            TimeMode::Seconds => format!("{:>7.2} / {:>7.2} s", frame as f32 / fps, total as f32 / fps),
         };
-        let r = ui.add(egui::Label::new(RichText::new(text).size(size).color(TX).strong()).sense(Sense::click()));
+        let r = ui.add(egui::Label::new(RichText::new(text).monospace().size(size).color(TX).strong()).sense(Sense::click()));
         if r.on_hover_text("Clic: cambia el formato del tiempo (código de tiempo HH:MM:SS:FF, fotogramas o segundos)").clicked() {
             self.time_mode = self.time_mode.next();
         }

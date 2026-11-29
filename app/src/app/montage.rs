@@ -51,6 +51,10 @@ pub(super) struct MtState {
     /// Alto de las filas de capa (zoom vertical).
     row_h: f32,
     last_frame: Option<u32>,
+    /// Zoom, desplazamiento y ancho visibles del cuadro anterior, para centrar el zoom en la cabeza.
+    prev_cell: f32,
+    off_x: f32,
+    view_w: f32,
     /// Herramienta Cuchilla activa: un clic en una barra la corta en ese cuadro.
     blade: bool,
 }
@@ -59,7 +63,7 @@ impl Default for MtState {
     fn default() -> Self {
         // Para capturas de pantalla: LEONTOON_MONTAJE=1 abre las propiedades de la primera capa.
         let open = if std::env::var("LEONTOON_MONTAJE").is_ok() { vec![true] } else { Vec::new() };
-        MtState { open, reveal: None, cols: 0, cell: 16.0, row_h: ROW_H_DEFAULT, last_frame: None, blade: false }
+        MtState { open, reveal: None, cols: 0, cell: 16.0, row_h: ROW_H_DEFAULT, last_frame: None, prev_cell: 0.0, off_x: 0.0, view_w: 0.0, blade: false }
     }
 }
 
@@ -402,7 +406,18 @@ impl LeonApp {
         let cell = self.mt.cell;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(avail));
         let mut acts: Vec<Act> = Vec::new();
-        egui::ScrollArea::both().id_salt("montage").auto_shrink([false, false]).show(&mut child, |ui| self.mt_grid(ui, &rows, left_w, cell, &mut acts));
+        let mut sa = egui::ScrollArea::both().id_salt("montage").auto_shrink([false, false]);
+        if self.mt.prev_cell > 0.0 && (cell - self.mt.prev_cell).abs() > 1e-4 {
+            // El zoom cambió: la cabeza se queda donde estaba en pantalla (o, si no se veía, se centra).
+            let head = self.frame as f32 + 0.5;
+            let screen = left_w + head * self.mt.prev_cell - self.mt.off_x;
+            let off = if screen >= left_w && screen <= self.mt.view_w { self.mt.off_x + head * (cell - self.mt.prev_cell) } else { left_w + head * cell - self.mt.view_w * 0.5 };
+            sa = sa.horizontal_scroll_offset(off.max(0.0));
+        }
+        let out = sa.show(&mut child, |ui| self.mt_grid(ui, &rows, left_w, cell, &mut acts));
+        self.mt.prev_cell = cell;
+        self.mt.off_x = out.state.offset.x;
+        self.mt.view_w = out.inner_rect.width();
         ui.allocate_rect(avail, Sense::hover());
         for a in acts {
             self.mt_apply(a);
@@ -991,10 +1006,9 @@ impl LeonApp {
         // Cabezal
         let hxp = tx(frame) + cell / 2.0;
         painter.vline(hxp, (sy)..=(o.y + HEAD_H + rows.len() as f32 * rh), stk(1.5, ACCENT));
-        let head_text = if self.time_mode == super::timecode::TimeMode::Frames { format!("{}", frame + 1) } else { self.ruler_text(frame) };
-        let lab = Rect::from_center_size(Pos2::new(hxp, sy + HEAD_H / 2.0), Vec2::new(if self.time_mode == super::timecode::TimeMode::Frames { 24.0 } else { 74.0 }, 15.0));
+        let lab = Rect::from_center_size(Pos2::new(hxp, sy + HEAD_H / 2.0), Vec2::new(24.0, 15.0));
         painter.rect_filled(lab, 3.0, ACCENT);
-        painter.text(lab.center(), Align2::CENTER_CENTER, head_text, FontId::proportional(10.0), ACCENT_INK);
+        painter.text(lab.center(), Align2::CENTER_CENTER, format!("{}", frame + 1), FontId::proportional(10.0), ACCENT_INK);
         // Clic o arrastre en la regla: mueve el cabezal.
         let rr = ui.interact(ruler.intersect(Rect::from_min_max(Pos2::new(clip.min.x.max(o.x + left_w), sy), Pos2::new(clip.max.x, sy + HEAD_H))), ui.id().with("mt_ruler"), Sense::click_and_drag());
         if rr.clicked() || rr.dragged() {
