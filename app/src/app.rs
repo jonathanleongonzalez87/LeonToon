@@ -12,6 +12,7 @@ mod safety;
 mod start;
 mod select;
 mod rsel;
+mod timecode;
 mod shell;
 mod audioui;
 mod exportjob;
@@ -412,6 +413,10 @@ pub struct LeonApp {
     sbt_t: f32,
     /// Reproduciendo la línea de tiempo del storyboard (sala Storyboard).
     story_playing: bool,
+    /// Zoom, desplazamiento y ancho visibles de la tira del storyboard en el cuadro anterior.
+    sbt_prev: (f32, f32, f32),
+    /// Formato del tiempo en contadores y reglas.
+    time_mode: timecode::TimeMode,
     sbt_drag: Option<usize>,
     /// Firma de los planos la última vez que se miró si había que rehacer el animatic (None = recién abierto: solo se anota).
     anim_sig: Option<u64>,
@@ -821,6 +826,8 @@ impl LeonApp {
             sbt_pps: 170.0,
             sbt_t: 0.0,
             story_playing: false,
+            sbt_prev: (0.0, 0.0, 0.0),
+            time_mode: Default::default(),
             sbt_drag: None,
             anim_sig: None,
             sb_drag: None,
