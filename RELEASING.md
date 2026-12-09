@@ -17,6 +17,8 @@ Las versiones descargables se publican en **GitHub Releases**. Un workflow (`.gi
 
 4. El workflow compila, empaqueta `LeonToon-v0.2.0-windows-x64.zip` y publica la Release con notas automáticas (los PR fusionados desde la versión anterior).
 
+Si la Release ya existe, el workflow le sube el `.zip` (reemplazando el anterior) en vez de fallar.
+
 Si la etiqueta no coincide con la versión de `Cargo.toml`, el workflow falla antes de compilar. Las etiquetas con guion (`v0.2.0-beta1`) se publican como **pre-lanzamiento**.
 
 ## Probar sin publicar

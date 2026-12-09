@@ -3,7 +3,7 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.5.0**.
+actual es la **0.6.0**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
@@ -18,10 +18,11 @@ Todas las imágenes salen del **proyecto de muestra** que trae el programa: una 
 - **Lápiz vectorial** (L) con grosor por presión, perfiles de grosor (afilado o dibujado con puntos), extremos y uniones, y una biblioteca de 22 pinceles con vista previa, favoritos, buscador y paquetes `.ltvb` para importar y exportar.
 - **Pluma Bézier** (P) con nodos y tiradores; los trazos libres se pueden convertir en curvas.
 - **Edición no destructiva**: se eligen uno o varios trazos para cambiar grosor, color, opacidad, perfil o pincel sin volver a dibujarlos, y se puede restaurar el aspecto original.
-- **Capas de mapa de bits** con un motor de pinceles de píxeles (dureza, espaciado, dinámica de forma y de transferencia, dispersión, textura, doble pincel, bordes húmedos, puntas de imagen) e importación y exportación de pinceles `.abr` de Photoshop.
+- **Capas de mapa de bits** con un motor de pinceles de píxeles (dureza, espaciado, dinámica de forma y de transferencia, dispersión, textura, doble pincel, bordes húmedos, puntas de imagen) e importación y exportación de pinceles `.abr` de Photoshop. El panel del Pincel muestra arriba una **vista previa del trazo** (que se queda a la vista al desplazar), una **muestra de cada pincel en la lista** y un **buscador**; los `.abr` importados traen un tamaño razonable (tope de 40 px).
+- **Tableta gráfica**: la presión se respeta hasta el último punto del trazo (sin el punto suelto al levantar el lápiz).
 - **Pegar imágenes**: con una imagen en el portapapeles (una captura, por ejemplo), Ctrl+V la pega centrada en la capa de mapa de bits; si la capa actual es de otra clase, crea una capa de mapa de bits nueva.
 - **Selección de píxeles** en capas de mapa de bits: se elige una zona arrastrando (o todo el lienzo con Ctrl+A) y se puede **mover, escalar y girar**, copiar al portapapeles (Ctrl+C) o borrar (Supr).
-- **Capa de color sólido**: nace como un fondo opaco del color activo, debajo de todo, y su color se cambia en el panel N (Ítem).
+- **Capa de color sólido**: nace como un fondo opaco del color activo, debajo de todo; su color se cambia en el panel N (Ítem) y se puede mover, girar y escalar como cualquier capa.
 - **Mesa de luz** con luz, temperatura, papel cebolla y **papeles de estudio** (Bond, Genga, TMK y otros) con grano orgánico cuya intensidad sigue la luz.
 
 | | |
@@ -56,7 +57,7 @@ El selector de cada hueco agrupa los editores por familia, con su icono:
 
 La **línea de tiempo de montaje** es un editor propio para motion graphics: una fila por capa con barra de duración,
 interruptores (visible, solo, bloqueo, tímida), etiqueta de color y, al desplegar la capa, una pista por propiedad
-(punto de anclaje, posición, escala, rotación, opacidad y profundidad) con sus propias claves.
+(punto de anclaje, posición, escala, rotación y opacidad; en las capas 3D, con x·y·z y rotaciones X, Y y Z como en After Effects) con sus propias claves.
 
 ![Línea de tiempo de montaje con las pistas de transformación](docs/img/11-linea-de-tiempo-de-montaje-v2.png)
 
@@ -71,9 +72,17 @@ dibuja cada colección como un cubo de líneas punteadas.
 ![Colecciones anidadas y cubo 3D](docs/img/13-colecciones-y-cubo-3d-v2.png)
 
 **Propiedades de capa y espacio 2D/3D.** La selección múltiple (Ctrl y Mayús) permite agrupar varias capas. Cada capa puede
-ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plano.
+ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plano. En la lista de capas, cada fila tiene un botón de **cubo** (pasar a 3D) y un botón de **papel cebolla por capa**, que permite ver el papel cebolla de varias capas a la vez.
 
 ![Panel de propiedades: claves, capa, espacio 2D/3D, etiqueta y barra](docs/img/14-propiedades-y-espacio-2d-3d-v2.png)
+
+**Capas 3D y cámara.** Las capas 3D tienen **perspectiva real**: alejarlas de la cámara las achica y acercarlas las agranda, en el visor, en la vista de cámara y en la exportación. Sus propiedades se muestran como en After Effects: Punto de anclaje, Posición, Escala y Orientación con x·y·z en una sola fila, y Rotación X, Y y Z en filas separadas; las rotaciones X e Y **inclinan la capa en perspectiva**. La capa **Cámara** (Mayús+A) es de **un nodo** (Orientación y rotaciones) o de **dos nodos** (mira a un Punto de interés animable), a elegir en su fila del montaje o en el panel de la capa; su posición, su giro y su punto de interés se aplican a lo que ve. Las capas 2D siguen fijas a la cámara, como una interfaz pegada a ella.
+
+![Cámara 3D, su tipo y sus propiedades en el montaje](docs/img/22-camara-3d-y-propiedades.png)
+
+![La vista de cámara](docs/img/23-vista-de-camara.png)
+
+**Punto de anclaje y rotar vista.** La herramienta **Punto de anclaje** (Y) mueve el centro de giro y de escala de la capa sin moverla. **Rotar vista** (R) gira la mesa de luz como una hoja real, sin cambiar el dibujo (Mayús: de 15° en 15°; doble clic la endereza).
 
 **Precomposición.** Un grupo de capas se convierte en su propia composición; se entra en ella para editarla y se sale con
 *Salir*, y la ruta (Escena › Precomp 1) queda a la vista.
@@ -149,10 +158,10 @@ Para las pruebas: `cargo test --manifest-path app/Cargo.toml`. El icono del `.ex
 
 LeonToon está en construcción. Entre lo que todavía falta o no se ha probado a fondo:
 
-- La presión de **tableta gráfica** no se ha probado con hardware real, y la inclinación del lápiz no está disponible.
+- La inclinación del lápiz de la **tableta gráfica** no está disponible.
 - Los `.abr` exportados no se han abierto todavía en Photoshop.
 - La captura con **cámara real** en Stop Motion depende del dispositivo; las imágenes de este README usan una secuencia de fotos de referencia (`referencia/Sec_Ref_Stop_Motion`) en lugar de la cámara.
-- Pendientes: importar **video y audio** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), rigging, luz y profundidad de campo en 3D, exportar con la cámara 3D.
+- Pendientes: importar **video** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), herramienta Cámara con el ratón, rigging, luz y profundidad de campo en 3D. Las capas hijas y las colecciones aún no heredan la inclinación 3D, y el papel cebolla no se ve en capas inclinadas.
 
 ## Documentación y desarrollo
 
