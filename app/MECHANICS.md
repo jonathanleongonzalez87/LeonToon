@@ -48,7 +48,7 @@ Fondo #1d1d1d / #252525 / #303030 / #3a3a3a, texto #d6d6d6, apagado #8c8c8c, ace
 StoryBoard · Basics · Limpieza · Dibujo · Animación · Timing · Xsheet · Paleta · Esquema · Explorador · Render, cada una con su visor/herramientas/barra de tiempo/Xsheet/paneles laterales.
 
 ## Pendiente (no hecho)
-Herramienta Texto en el visor (las capas de Texto sí existen y se editan en el panel N), Cortador, Esqueleto/huesos, Rotar vista, limpieza automática. La presión de tableta está programada, pero no probada con hardware real.
+Herramienta Texto en el visor (las capas de Texto sí existen y se editan en el panel N), herramienta Cámara (orbitar con el ratón; la capa Cámara sí funciona), Cortador, Esqueleto/huesos, limpieza automática. La presión de tableta está programada, pero no probada con hardware real.
 
 ## Ronda 2 (selección, paletas, sustitución, vídeo)
 - Paletas de escena «Boceto», «Limpieza» y «Color» como en reference/picture-1.png; rojo #b33939, verde #3f833f, azul #3f3f95 medidos en esa captura. «Cambiar en la escena» recolorea todos los trazos que usaban ese color (como las paletas del original).
@@ -79,7 +79,7 @@ El original usa Alt + tecla (`DRAWING_*_TOOL_KEY` en `resources/shortcuts.xml`, 
 - **Tipos de sala** (ROOMT): Layout (línea de tiempo abajo, 210 px), Dibujo (170, Pincel), Limpieza (170, Lápiz vectorial), Animación y Timing (hoja de exposición al lado, 330 px), Interpolación (290), Rigging (220), Composición 3D (190), Color (160, Relleno), Storyboard (el centro es el storyboard), Animatic (230), Exportar (150). Cada una con su panel de propiedades: Paleta, Interpolación, Rigging, Composición, Paletas, Plano, Animatic, Exportar.
 - **Pestañas**: se guardan en el archivo `.ltoon` (tipo y nombre propio). Clic elige, doble clic renombra, x o clic central cierra, arrastrar reordena; «+» añade una sala por grupos (Producción, Dibujo, Animación, Composición y salida) o reemplaza el conjunto.
 - **Paneles**: barra de herramientas (44 px), cabecera de herramienta (34 px), mesa de luz con píldoras (zoom, 2D/3D, Mesa de luz, Guías, Papel cebolla), barra lateral N (236 px; Ítem, Herramienta, Vista), área de línea de tiempo con «Línea de tiempo / Hoja de exposición», columna derecha de 268 px con Capas y Propiedades. La cabecera de Propiedades cambia el editor: Propiedades de la sala, Biblioteca de paletas, Editor de curvas, Explorador, Esquema, Sustitución de dibujo, Vista previa.
-- **Herramientas** por modo (Tab): objeto = Seleccionar V, Rotación W, Punto de anclaje Y*, Cámara C*, Mano H, Rotar vista R*, Zoom Z; edición = Seleccionar V, Pincel B, Lápiz vectorial L, Pluma P, Texto Ctrl+T*, Formas Q, Borrador E, Relleno G, Cuentagotas I, Mano, Rotar vista*, Zoom. (* pendiente: está en la barra pero no hace nada todavía.) T oculta herramientas, N la barra lateral, O el papel cebolla.
+- **Herramientas** por modo (Tab): objeto = Seleccionar V, Rotación W, Punto de anclaje Y, Cámara C*, Mano H, Rotar vista R, Zoom Z; edición = Seleccionar V, Pincel B, Lápiz vectorial L, Pluma P, Texto Ctrl+T*, Formas Q, Borrador E, Relleno G, Cuentagotas I, Mano, Rotar vista, Zoom. (* pendiente: está en la barra pero no hace nada todavía.) T oculta herramientas, N la barra lateral, O el papel cebolla.
 - **Papel cebolla de la interfaz**: 2 atrás y 2 adelante, hasta 12, opacidad del más cercano 40 % (10–80 %), ámbar `#fd6724` antes y azul `#5f8fb4` después. La caída por distancia sigue al original (0x1404dbbc0 y 0x1404e1200): `opacidad(d) = O · (0,25 + 0,75 · (1 − (d − 1)/10))`.
 - **Colores**: ui-0 `#141312`, ui-1 `#1a1918`, ui-2 `#211f1e`, ui-3 `#2a2826`, ui-4 `#34312e`, línea `#2e2b29`/`#3a3633`, tinta `#f2e8da`/`#b5a898`/`#857a6e`, acento `#fd6724`/`#ff8a52`.
 - **Pendiente**: huesos y deformadores, herramienta Texto, punto de anclaje, cámara, rotar vista, preferencias (idioma de términos, escala de interfaz).
@@ -121,6 +121,17 @@ El prototipo ofrece 7 tipos (`ADDL`). El menú actual ofrece además Stop Motion
 | Cámara nueva | 3D, profundidad −2400 | medido: prototipo v0.3, `addLayer` |
 | Luz nueva | 3D, profundidad −600, Y −300 | medido: prototipo v0.3, `addLayer` |
 | Tipos sin efecto todavía | Luz y Nulo se marcan «pendiente» | estimado: LeonToon, `app/src/model.rs` |
+
+## Capas 3D y cámara
+
+Medido en After Effects (captura de la persona) y decidido en `docs/planes/propiedades-3d-camara.md`.
+
+- **Capas 2D**: Posición x·y en una fila, Rotación de un solo valor; siguen fijas a la cámara, como una interfaz pegada a ella.
+- **Capas 3D y Cámara**: el montaje muestra Punto de anclaje, Posición, Escala y Orientación con x·y·z en una fila, Rotación X, Y y Z en filas separadas y Opacidad. La Z de Posición es la Profundidad de siempre y la Rotación Z, la Rotación de siempre; el resto de propiedades es opcional en el archivo, así que los proyectos viejos abren igual. La Escala Y y Z se guardan como proporción de la X.
+- **Perspectiva**: una capa 3D se escala por `2400 / (z − z cámara)` (Issue #209); Rotación X/Y, Orientación y Escala por eje la inclinan en perspectiva en el visor, la vista de cámara y la exportación (se dibuja plana y se alabea con una homografía).
+- **Cámara**: tipo «Un nodo» (Orientación y Rotación X/Y/Z) o «Dos nodos» (mira al Punto de interés, con la Rotación Z como alabeo); su posición X/Y/Z, su giro y su punto de interés se aplican a lo que ve. Con la cámara de un nodo, Rotación Y positiva corre la imagen a la izquierda.
+- **Color sólido**: un rectángulo del tamaño del lienzo que sigue la posición, el giro y la escala de la capa.
+- **Pendiente**: las capas hijas y las colecciones no heredan la inclinación; papel cebolla y trazo en vivo no se ven en capas inclinadas; herramienta Cámara con el ratón.
 
 ## Vista 3D
 
