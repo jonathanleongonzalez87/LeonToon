@@ -88,6 +88,8 @@ enum Act {
     SetBlend(usize, Blend),
     SetParent(usize, Option<usize>),
     Stopwatch(usize, Prop),
+    /// Cambia el tipo de la cámara (un nodo / dos nodos). No toca claves: las propiedades ocultas se conservan.
+    SetCameraKind(usize, crate::model::CameraKind),
     /// Cambia valores de la fila `Prop` (su cabeza) en el cuadro actual: la transformación nueva y la anterior.
     EditValue(usize, XKey, XKey, Prop),
     /// Cambia el valor de una propiedad de audio en el cuadro actual (con cronómetro pone clave; sin él, cambia el valor fijo).
@@ -135,6 +137,8 @@ struct Info {
     is_col: bool,
     is_precomp: bool,
     is3d: bool,
+    /// Tipo de cámara (solo cuenta en las capas Cámara).
+    cam_kind: crate::model::CameraKind,
     /// Cuántas colecciones envuelven a la capa (sangrado).
     depth: usize,
     collapsed: bool,
@@ -145,13 +149,13 @@ struct Info {
 /// maestro (menos la elegida).
 #[cfg(test)]
 pub(super) fn build_rows(shy: &[bool], hidden: &[bool], is3d: &[bool], animated: &[[bool; Prop::COUNT]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
-    build_rows_ex(shy, hidden, is3d, &[], animated, &[], &[], cl, hide_shy, open, reveal)
+    build_rows_ex(shy, hidden, is3d, &[], &[], animated, &[], &[], cl, hide_shy, open, reveal)
 }
 
 /// Como `build_rows`, sabiendo cuáles son capas de audio (`audio`) y qué propiedades de audio tienen claves (`audio_animated`): una capa
 /// de audio muestra sus propiedades de audio (ganancia, paneo, EQ, silencio, reverb y eco) y nunca las de imagen.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_rows_ex(shy: &[bool], hidden: &[bool], is3d: &[bool], camera: &[bool], animated: &[[bool; Prop::COUNT]], audio: &[bool], audio_animated: &[[bool; 8]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
+pub(super) fn build_rows_ex(shy: &[bool], hidden: &[bool], is3d: &[bool], camera: &[bool], two_node: &[bool], animated: &[[bool; Prop::COUNT]], audio: &[bool], audio_animated: &[[bool; 8]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
     let mut out = Vec::new();
     for li in 0..shy.len() {
         if (hide_shy && shy[li] && li != cl) || hidden.get(li).copied().unwrap_or(false) {
@@ -161,7 +165,8 @@ pub(super) fn build_rows_ex(shy: &[bool], hidden: &[bool], is3d: &[bool], camera
         // Las filas 3D (anclaje, posición y escala con z, orientación y rotaciones X e Y) solo las tienen las capas 3D y la cámara.
         let space = is3d.get(li).copied().unwrap_or(false);
         let cam = camera.get(li).copied().unwrap_or(false);
-        let heads = Prop::rows_for(cam, space, false);
+        let two = cam && two_node.get(li).copied().unwrap_or(false);
+        let heads = Prop::rows_for(cam, space, two);
         let is_audio = audio.get(li).copied().unwrap_or(false);
         let props: Vec<Prop> = if is_audio {
             match reveal {
@@ -279,7 +284,8 @@ impl LeonApp {
         let audio: Vec<bool> = self.project.layers.iter().map(|l| l.kind == LayerKind::Audio).collect();
         let audio_animated: Vec<[bool; 8]> = self.project.layers.iter().map(|l| Prop::AUDIO.map(|p| l.tracks.has(p))).collect();
         let camera: Vec<bool> = self.project.layers.iter().map(|l| l.kind == LayerKind::Camera).collect();
-        build_rows_ex(&shy, &hidden, &is3d, &camera, &animated, &audio, &audio_animated, self.cl, self.hide_shy, &self.mt.open, &self.mt.reveal)
+        let two_node: Vec<bool> = self.project.layers.iter().map(|l| l.cam == crate::model::CameraKind::TwoNode).collect();
+        build_rows_ex(&shy, &hidden, &is3d, &camera, &two_node, &animated, &audio, &audio_animated, self.cl, self.hide_shy, &self.mt.open, &self.mt.reveal)
     }
 
     /// Ctrl + Mayús + D (como en After Effects): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté,
@@ -478,6 +484,7 @@ impl LeonApp {
                     is_col: l.kind == LayerKind::Collection,
                     is_precomp: l.kind == LayerKind::Precomp,
                     is3d: l.is3d || l.kind == LayerKind::Camera,
+                    cam_kind: l.cam,
                     depth: self.project.depth_of(li),
                     collapsed: l.collapsed,
                 }
@@ -870,6 +877,24 @@ impl LeonApp {
                 Row::Group(gl) => {
                     painter.rect_filled(full, 0.0, Color32::from_rgb(0x20, 0x1f, 0x1e));
                     painter.text(Pos2::new(lx + W_EYE + W_SOLO + W_LOCK + W_LABEL + 28.0, y + rh / 2.0), Align2::LEFT_CENTER, if infos[gl].kind == LayerKind::Audio { "Audio" } else { "Transformar" }, semi(11.0), MU);
+                    if infos[gl].kind == LayerKind::Camera {
+                        let cr = Rect::from_min_size(Pos2::new(lx + W_EYE + W_SOLO + W_LOCK + W_LABEL + 112.0, y + 1.0), Vec2::new(96.0, rh - 2.0));
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(cr).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                            let cur = infos[gl].cam_kind;
+                            let locked = infos[gl].locked;
+                            ui.add_enabled_ui(!locked, |ui| {
+                                egui::ComboBox::from_id_salt(("mt_camkind", gl)).selected_text(cur.label()).width(86.0).show_ui(ui, |ui| {
+                                    for k in crate::model::CameraKind::ALL {
+                                        if ui.selectable_label(cur == k, k.label()).clicked() && cur != k {
+                                            acts.push(Act::SetCameraKind(gl, k));
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Un nodo: se orienta con Orientación y Rotación X/Y/Z. Dos nodos: mira a un Punto de interés que se puede animar (solo conserva la Rotación Z como alabeo). Al cambiar de tipo no se pierde nada.");
+                            });
+                        });
+                    }
                 }
                 Row::Prop(li, p) => {
                     painter.rect_filled(full, 0.0, Color32::from_rgb(0x20, 0x1f, 0x1e));
@@ -1128,6 +1153,10 @@ impl LeonApp {
             Act::ToggleLock(li) => self.project.layers[li].locked = !self.project.layers[li].locked,
             Act::ToggleShy(li) => self.project.layers[li].shy = !self.project.layers[li].shy,
             Act::CycleLabel(li) => self.project.layers[li].label = (self.project.layers[li].label + 1) % LABELS.len() as u8,
+            Act::SetCameraKind(li, k) => {
+                self.checkpoint();
+                self.project.layers[li].cam = k;
+            }
             Act::SetBlend(li, b) => {
                 self.checkpoint();
                 self.project.layers[li].blend = b;
@@ -1371,13 +1400,13 @@ mod tests {
     fn la_camara_muestra_posicion_y_rotaciones_sin_anclaje_escala_ni_opacidad() {
         let shy = [false];
         let open = [true];
-        let rows = build_rows_ex(&shy, &[false], &[true], &[true], &animated(1), &[], &[], 0, false, &open, &None);
+        let rows = build_rows_ex(&shy, &[false], &[true], &[true], &[false], &animated(1), &[], &[], 0, false, &open, &None);
         let heads: Vec<Prop> = rows.iter().filter_map(|r| if let Row::Prop(_, p) = r { Some(*p) } else { None }).collect();
         assert_eq!(heads, vec![Prop::Position, Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation]);
         // Con claves en la opacidad, «U» la muestra aunque la cámara no la despliegue.
         let mut an = animated(1);
         an[0][Prop::Opacity.index()] = true;
-        let rows = build_rows_ex(&shy, &[false], &[true], &[true], &an, &[], &[], 0, false, &[false], &Some(Reveal::Animated));
+        let rows = build_rows_ex(&shy, &[false], &[true], &[true], &[false], &an, &[], &[], 0, false, &[false], &Some(Reveal::Animated));
         assert_eq!(rows, vec![Row::Layer(0), Row::Prop(0, Prop::Opacity)]);
     }
 
@@ -1417,5 +1446,17 @@ mod tests {
     #[test]
     fn con_dos_nodos_la_camara_muestra_punto_de_interes_posicion_y_rotacion_z() {
         assert_eq!(Prop::rows_for(true, true, true), &[Prop::Interest, Prop::Position, Prop::Rotation]);
+    }
+
+    #[test]
+    fn la_camara_de_dos_nodos_muestra_interes_posicion_y_rotacion() {
+        let rows = build_rows_ex(&[false], &[false], &[true], &[true], &[true], &animated(1), &[], &[], 0, false, &[true], &None);
+        let heads: Vec<Prop> = rows.iter().filter_map(|r| if let Row::Prop(_, p) = r { Some(*p) } else { None }).collect();
+        assert_eq!(heads, vec![Prop::Interest, Prop::Position, Prop::Rotation]);
+        // Las claves de las filas ocultas en dos nodos no se pierden: «U» las sigue mostrando.
+        let mut an = animated(1);
+        an[0][Prop::RotY.index()] = true;
+        let rows = build_rows_ex(&[false], &[false], &[true], &[true], &[true], &an, &[], &[], 0, false, &[false], &Some(Reveal::Animated));
+        assert_eq!(rows, vec![Row::Layer(0), Row::Prop(0, Prop::RotY)]);
     }
 }

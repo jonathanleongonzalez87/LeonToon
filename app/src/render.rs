@@ -356,11 +356,20 @@ fn draw_layer_flat(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f
         draw_stopmotion(pm, p, layer, frame, t, scale, op, blend);
         return Some(());
     }
-    // Capa de color sólido: llena todo el lienzo (como en el visor), con su opacidad y su modo de fusión.
+    // Capa de color sólido: un rectángulo del tamaño del lienzo que se mueve, gira y escala con la transformación de la capa
+    // (sin transformar, llena todo el lienzo), con su opacidad y su modo de fusión.
     if layer.kind == LayerKind::Solid {
         let mut lp = Pixmap::new(w, h)?;
         let c = layer.solid;
-        lp.fill(Color::from_rgba8(c[0], c[1], c[2], c[3]));
+        if t.is_identity() {
+            lp.fill(Color::from_rgba8(c[0], c[1], c[2], c[3]));
+        } else {
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            paint.anti_alias = true;
+            let rect = tiny_skia::Rect::from_xywh(0.0, 0.0, fw, fh)?;
+            lp.fill_rect(rect, &paint, layer_transform(t, fw, fh, scale), None);
+        }
         let pp = PixmapPaint { opacity: op, blend_mode: blend, ..Default::default() };
         pm.draw_pixmap(0, 0, lp.as_ref(), &pp, Transform::identity(), None);
         return Some(());
@@ -715,6 +724,21 @@ mod tests {
         [c.red(), c.green(), c.blue(), c.alpha()]
     }
 
+    /// Una capa de color sólido 2D se mueve y se escala con su transformación; sin transformar, llena el lienzo.
+    #[test]
+    fn a_solid_layer_follows_its_position_and_scale() {
+        let mut p = solid_scene(false, 400, 200);
+        let full = render_frame(&p, 0, 1.0).unwrap();
+        assert!(red_width(&full, 100) == 400);
+        p.layers[0].tracks.set_all(0, &XKey { x: 100.0, ..XKey::default() });
+        let moved = render_frame(&p, 0, 1.0).unwrap();
+        assert_eq!(red_width(&moved, 100), 300, "corrida 100 px a la derecha: se ve el fondo a la izquierda");
+        assert!(px(&moved, 50, 100)[1] > 200 && px(&moved, 150, 100)[1] < 100);
+        p.layers[0].tracks.set_all(0, &XKey { s: 0.5, ..XKey::default() });
+        let small = render_frame(&p, 0, 1.0).unwrap();
+        assert_eq!(red_width(&small, 100), 200, "a la mitad, centrada");
+    }
+
     fn red_width(pm: &Pixmap, y: u32) -> u32 {
         (0..pm.width()).filter(|x| px(pm, *x, y)[1] < 100).count() as u32
     }
@@ -813,5 +837,37 @@ mod tests {
             }
             println!("  solo warp_over: {:.1} ms", t0.elapsed().as_secs_f32() * 1000.0 / n as f32);
         }
+    }
+
+    #[test]
+    fn la_camara_de_un_nodo_con_roty_cambia_la_exportacion_y_la_de_dos_nodos_mira_al_interes() {
+        let mut base = solid_scene(true, 400, 200);
+        base.layers[0].depth = 0.0;
+        let mut cam = Layer::new("cam");
+        cam.kind = LayerKind::Camera;
+        cam.is3d = true;
+        cam.depth = -crate::model::CAM_DIST;
+        base.layers.push(cam);
+        let recto = render_frame(&base, 0, 1.0).unwrap();
+        assert_eq!(red_width(&recto, 100), 400);
+        // Un nodo: RotY = 5° de la cámara corre y deforma la capa; las 3D pasan por el alabeo.
+        let mut a = base.clone();
+        a.layers[1].tracks.set(Prop::RotY, 0, [5.0, 0.0], Interp::Linear);
+        let pa = render_frame(&a, 0, 1.0).unwrap();
+        assert_ne!(pa.data(), recto.data());
+        assert!(px(&pa, 399, 100)[1] > 200, "el borde derecho queda libre al correrse a la izquierda");
+        assert!(px(&pa, 50, 100)[1] < 10 && px(&pa, 50, 100)[0] > 150);
+        // Dos nodos: con el interés por defecto es igual a un nodo sin giro; mirando a la derecha corre lo que se ve a la izquierda.
+        let mut b = base.clone();
+        b.layers[1].cam = crate::model::CameraKind::TwoNode;
+        assert_eq!(render_frame(&b, 0, 1.0).unwrap().data(), recto.data(), "interés por defecto: igual que un nodo sin giro");
+        b.layers[1].tracks.set(Prop::Interest, 0, [300.0, 0.0], Interp::Linear);
+        let pb = render_frame(&b, 0, 1.0).unwrap();
+        assert_ne!(pb.data(), recto.data());
+        assert!(px(&pb, 399, 100)[1] > 200);
+        // Una capa 2D sigue fija a la cámara.
+        let mut c = a.clone();
+        c.layers[0].is3d = false;
+        assert_eq!(render_frame(&c, 0, 1.0).unwrap().data(), recto.data());
     }
 }

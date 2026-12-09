@@ -5,6 +5,7 @@
 use super::canvas::paint_stroke;
 use super::*;
 use crate::model::{plane_name, plane_z, CAM_DIST};
+use crate::space3d::{mat_vec, Rig};
 
 pub(super) const V3_NAMES: [&str; 8] = ["Cámara", "Usuario", "Superior", "Lateral derecha", "Frontal", "Posterior", "Lateral izquierda", "Inferior"];
 const AX_RED: Color32 = Color32::from_rgb(0xe0, 0x55, 0x3a);
@@ -25,18 +26,10 @@ pub(super) struct GizDrag {
     pub xk: XKey,
 }
 
-#[derive(Clone, Copy)]
-struct Cam {
-    x: f32,
-    y: f32,
-    z: f32,
-    r: f32,
-}
-
 /// Cámara virtual de la vista 3D (prototipo: `proj`).
 struct Proj {
     cam_view: bool,
-    cs: Cam,
+    cs: Rig,
     yaw: f32,
     pit: f32,
     ortho: bool,
@@ -50,40 +43,28 @@ struct Proj {
 impl Proj {
     /// Punto (x, y de la hoja y z de profundidad) → (pantalla, escala, profundidad en la vista).
     fn p(&self, x: f32, y: f32, z: f32) -> (Pos2, f32, f32) {
-        let d = if self.cam_view { -self.cs.z } else { 5600.0 };
-        let (ox, oy) = if self.cam_view { (self.cs.x, self.cs.y) } else { (0.0, 0.0) };
-        let (xx, yy) = (x - self.pw / 2.0 - ox, y - self.ph / 2.0 - oy);
-        // El giro de la cámara gira lo que ve alrededor del centro del encuadre.
-        let (xx, yy) = if self.cam_view {
-            let (sr, cr) = (-self.cs.r).to_radians().sin_cos();
-            (xx * cr - yy * sr, xx * sr + yy * cr)
-        } else {
-            (xx, yy)
-        };
-        let (yaw, pit) = if self.cam_view { (0.0, 0.0) } else { (self.yaw.to_radians(), self.pit.to_radians()) };
+        if self.cam_view {
+            // La vista de la cámara: posición y orientación de la `Rig` (un nodo o dos nodos), con perspectiva de distancia focal fija.
+            let v = self.cs.view([x - self.pw / 2.0, y - self.ph / 2.0, z]);
+            let s = CAM_DIST / v[2].max(40.0);
+            return (Pos2::new(self.cx + v[0] * s * self.k, self.cy + v[1] * s * self.k), s, v[2] + self.cs.pos[2]);
+        }
+        let (xx, yy) = (x - self.pw / 2.0, y - self.ph / 2.0);
+        let (yaw, pit) = (self.yaw.to_radians(), self.pit.to_radians());
         let (sy, cy) = yaw.sin_cos();
         let (sp, cp) = pit.sin_cos();
         let x1 = xx * cy + z * sy;
         let z1 = -xx * sy + z * cy;
         let y2 = yy * cp - z1 * sp;
         let z2 = yy * sp + z1 * cp;
-        let mut s = if self.ortho && !self.cam_view { 0.85 } else { d / (d + z2).max(40.0) };
-        if self.cam_view {
-            s *= CAM_DIST / d;
-        }
+        let s = if self.ortho { 0.85 } else { 5600.0 / (5600.0 + z2).max(40.0) };
         (Pos2::new(self.cx + x1 * s * self.k, self.cy + y2 * s * self.k), s, z2)
     }
 }
 
 impl LeonApp {
-    fn cam_state(&self) -> Cam {
-        for l in &self.project.layers {
-            if l.kind == LayerKind::Camera && l.visible {
-                let t = l.transform_at(self.frame);
-                return Cam { x: t.x, y: t.y, z: l.depth_at(self.frame), r: t.r };
-            }
-        }
-        Cam { x: 0.0, y: 0.0, z: -CAM_DIST, r: 0.0 }
+    fn cam_state(&self) -> Rig {
+        self.project.camera_rig(self.frame)
     }
 
     fn proj3(&self, rect: Rect, n_w: f32) -> Proj {
@@ -410,7 +391,7 @@ impl LeonApp {
             let l = &self.project.layers[*i];
             let sel = *i == self.cl;
             // Las capas 2D están fijas a la cámara: no las mueven su posición, su giro ni su distancia.
-            let vl = Proj { cs: if l.is3d { v.cs } else { Cam { x: 0.0, y: 0.0, z: -CAM_DIST, r: 0.0 } }, ..v };
+            let vl = Proj { cs: if l.is3d { v.cs } else { Rig::default() }, ..v };
             let z = l.z_at(f);
             let ls = 1.0_f32;
             // La transformación incluye la de sus madres y la de sus colecciones.
@@ -501,19 +482,29 @@ impl LeonApp {
                 let (cxp, cyp) = (pw / 2.0 + t.x, ph / 2.0 + t.y);
                 if l.kind == LayerKind::Camera {
                     let col = if sel { ACCENT } else if light_bg { Color32::from_rgb(0x1a, 0x1a, 0x1a) } else { Color32::from_rgb(0xd8, 0xcf, 0xc2) };
-                    let ap = v.p(cxp, cyp, l.depth_at(f)).0;
-                    let dz = l.depth_at(f) * 0.72;
+                    // El cuerpo y la pirámide de visión se orientan con la misma pose que usa el visor y la exportación.
+                    let rig = Rig::new(&t, l.depth_at(f), l.cam);
                     let (hw, hh) = (pw * 0.13, ph * 0.13);
-                    let b: Vec<Pos2> = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].iter().map(|(dx, dy)| v.p(cxp + dx, cyp + dy, dz).0).collect();
+                    let len = (rig.pos[2] * 0.28).abs().max(120.0);
+                    let at = |dx: f32, dy: f32, dl: f32| {
+                        let o = mat_vec(&rig.rot, [dx, dy, dl]);
+                        v.p(pw / 2.0 + rig.pos[0] + o[0], ph / 2.0 + rig.pos[1] + o[1], rig.pos[2] + o[2]).0
+                    };
+                    let ap = at(0.0, 0.0, 0.0);
+                    let b: Vec<Pos2> = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].iter().map(|(dx, dy)| at(*dx, *dy, len)).collect();
                     let st = stk(if sel { 1.8 } else { 1.4 }, col);
                     for q in &b {
                         painter.line_segment([ap, *q], st);
                     }
                     painter.add(Shape::closed_line(b.clone(), st));
-                    let t0 = v.p(cxp - hw * 0.5, cyp - hh - 12.0, dz).0;
-                    let t1 = v.p(cxp + hw * 0.5, cyp - hh - 12.0, dz).0;
-                    let t2 = v.p(cxp, cyp - hh - 90.0, dz).0;
+                    let (t0, t1, t2) = (at(-hw * 0.5, -hh - 12.0, len), at(hw * 0.5, -hh - 12.0, len), at(0.0, -hh - 90.0, len));
                     painter.add(Shape::convex_polygon(vec![t0, t1, t2], col, EStroke::NONE));
+                    // De dos nodos: la línea hasta el punto de interés.
+                    if let Some(i) = rig.interest {
+                        let q = v.p(pw / 2.0 + i[0], ph / 2.0 + i[1], i[2]).0;
+                        painter.add(Shape::dashed_line(&[ap, q], stk(1.0, col), 4.0, 3.0));
+                        painter.circle_stroke(q, 5.0, stk(1.3, col));
+                    }
                     painter.text(ap + Vec2::new(6.0, 14.0), Align2::LEFT_CENTER, &l.name, FontId::proportional(10.0), ink);
                     // Encuadre de la cámara en el plano medio
                     let fr: Vec<Pos2> = [(0.0, 0.0), (pw, 0.0), (pw, ph), (0.0, ph), (0.0, 0.0)].iter().map(|(qx, qy)| v.p(qx + t.x, qy + t.y, 0.0).0).collect();
@@ -645,13 +636,39 @@ mod tests {
         p.layers.push(l);
         let (pw, ph) = (400.0, 200.0);
         // Vista de cámara con la cámara por defecto, a escala 1 y centrada en el encuadre.
-        let v = Proj { cam_view: true, cs: Cam { x: 0.0, y: 0.0, z: -CAM_DIST, r: 0.0 }, yaw: 0.0, pit: 0.0, ortho: false, pw, ph, cx: pw / 2.0, cy: ph / 2.0, k: 1.0 };
+        let v = Proj { cam_view: true, cs: Rig::default(), yaw: 0.0, pit: 0.0, ortho: false, pw, ph, cx: pw / 2.0, cy: ph / 2.0, k: 1.0 };
         let t = p.effective_flat_at(0, 0);
         let hm = p.layer_homography(0, 0).expect("inclinada");
         let z = p.layers[0].z_at(0);
         for c in [[0.0, 0.0], [pw, 0.0], [pw, ph], [0.0, ph]] {
             let q = t.apply3(pw, ph, c);
             let got = v.p(q[0], q[1], z + q[2]).0;
+            let want = crate::space3d::project(&hm, c).expect("delante de la cámara");
+            assert!((got.x - want[0]).abs() < 0.5 && (got.y - want[1]).abs() < 0.5, "{c:?}: {got:?} vs {want:?}");
+        }
+    }
+
+    #[test]
+    fn en_la_vista_de_camara_con_la_camara_girada_coincide_con_la_homografia_de_la_exportacion() {
+        let mut p = Project::blank(400, 200, 24, 10);
+        p.layers.clear();
+        let mut l = Layer::new("a");
+        l.is3d = true;
+        l.depth = -200.0;
+        p.layers.push(l);
+        let mut cam = Layer::new("cam");
+        cam.kind = LayerKind::Camera;
+        cam.is3d = true;
+        cam.depth = -CAM_DIST;
+        cam.tracks.set(Prop::RotY, 0, [20.0, 0.0], Interp::Linear);
+        cam.tracks.set(Prop::Position, 0, [30.0, -10.0], Interp::Linear);
+        p.layers.push(cam);
+        let (pw, ph) = (400.0, 200.0);
+        let v = Proj { cam_view: true, cs: p.camera_rig(0), yaw: 0.0, pit: 0.0, ortho: false, pw, ph, cx: pw / 2.0, cy: ph / 2.0, k: 1.0 };
+        let hm = p.layer_homography(0, 0).expect("la cámara gira");
+        let z = p.layers[0].z_at(0);
+        for c in [[0.0, 0.0], [pw, 0.0], [pw, ph], [0.0, ph]] {
+            let got = v.p(c[0], c[1], z).0;
             let want = crate::space3d::project(&hm, c).expect("delante de la cámara");
             assert!((got.x - want[0]).abs() < 0.5 && (got.y - want[1]).abs() < 0.5, "{c:?}: {got:?} vs {want:?}");
         }
