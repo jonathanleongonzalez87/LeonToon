@@ -639,6 +639,10 @@ pub struct Meter {
     pub level: [f32; 2],
     /// El máximo desde el último borrado.
     pub maxp: [f32; 2],
+    /// Nivel de los pasados de 0 dBFS que cuentan como sobrecarga (lineal): sigue la misma cola que `level`.
+    over: [f32; 2],
+    /// Cuántas muestras seguidas llevan sobre 0 dBFS al terminar la última lectura.
+    run: [u32; 2],
 }
 
 impl Meter {
@@ -648,6 +652,10 @@ impl Meter {
     pub const SILENCE: f32 = 0.003_162_3;
     /// A partir de aquí (−3 dBFS) el piloto pasa a amarillo.
     pub const WARN: f32 = 0.707_9;
+    /// El rojo pide sobrepasar 0 dBFS durante al menos estas muestras seguidas...
+    pub const OVER_RUN: u32 = 3;
+    /// ...o pasarse en una sola muestra por más de 0,5 dB (+0,5 dBFS).
+    pub const OVER_HARD: f32 = 1.059_25;
 
     /// Lee las muestras estéreo `from..to` (en cuadros) de la mezcla, que acaban de sonar.
     pub fn feed(&mut self, mix: &[f32], from: usize, to: usize, rate: u32) {
@@ -658,8 +666,17 @@ impl Meter {
         }
         let dt = (to - from) as f32 / rate.max(1) as f32;
         for ch in 0..2 {
-            let pk = (from..to).fold(0.0f32, |x, i| x.max(mix[i * 2 + ch].abs()));
+            let (mut pk, mut over) = (0.0f32, 0.0f32);
+            for i in from..to {
+                let v = mix[i * 2 + ch].abs();
+                pk = pk.max(v);
+                self.run[ch] = if v > 1.0 { self.run[ch] + 1 } else { 0 };
+                if v >= Self::OVER_HARD || self.run[ch] >= Self::OVER_RUN {
+                    over = over.max(v);
+                }
+            }
             self.follow(ch, pk, dt);
+            self.over[ch] = over.max(self.over[ch] * (-dt / Self::RELEASE).exp());
         }
     }
 
@@ -672,10 +689,19 @@ impl Meter {
         self.maxp[ch] = self.maxp[ch].max(pk);
     }
 
+    fn decay_over(&mut self, ch: usize, dt: f32) {
+        self.over[ch] *= (-dt / Self::RELEASE).exp();
+        if self.over[ch] < 1e-5 {
+            self.over[ch] = 0.0;
+        }
+    }
+
     /// Sin sonido: el nivel cae a cero (el máximo se conserva).
     pub fn idle(&mut self, dt: f32) {
         for ch in 0..2 {
             self.follow(ch, 0.0, dt);
+            self.decay_over(ch, dt);
+            self.run[ch] = 0;
         }
     }
 
@@ -684,9 +710,10 @@ impl Meter {
         self.maxp = self.level;
     }
 
-    /// Rojo al pasar de 0 dBFS, amarillo desde −3 dBFS, verde con señal (desde −50 dBFS) y apagado en silencio.
+    /// Rojo con una sobrecarga real (varias muestras seguidas sobre 0 dBFS, o una que pasa de +0,5 dBFS; una muestra
+    /// suelta apenas sobre 0 no cuenta), amarillo desde −3 dBFS, verde con señal (desde −50 dBFS) y apagado en silencio.
     pub fn lamp(&self, ch: usize) -> Lamp {
-        if self.level[ch] > 1.0 {
+        if self.over[ch] > 1.0 {
             Lamp::Red
         } else if self.level[ch] >= Self::WARN {
             Lamp::Yellow
@@ -1114,6 +1141,36 @@ mod tests {
         assert_eq!(m.lamp(1), Lamp::Yellow);
         m.feed(&tone(0.999, 100), 0, 100, rate);
         assert_eq!(m.lamp(1), Lamp::Yellow);
+        // Una sola muestra apenas sobre 0 dBFS (+0,2 dB) no pone el rojo; dos tampoco; tres seguidas sí.
+        let mut one = vec![0.5f32; 200];
+        one[2 * 10] = 1.02;
+        m.feed(&one, 0, 100, rate);
+        assert_ne!(m.lamp(0), Lamp::Red, "una muestra suelta sobre 0 dBFS");
+        let mut m2 = Meter::default();
+        let mut run = vec![0.5f32; 200];
+        run[2 * 10] = 1.02;
+        run[2 * 11] = 1.02;
+        m2.feed(&run, 0, 100, rate);
+        assert_ne!(m2.lamp(0), Lamp::Red, "dos muestras seguidas");
+        run[2 * 12] = 1.02;
+        m2.feed(&run, 0, 100, rate);
+        assert_eq!(m2.lamp(0), Lamp::Red, "tres muestras seguidas");
+        // Una muestra que pasa de +0,5 dB pone el rojo sola.
+        let mut m3 = Meter::default();
+        let mut hard = vec![0.5f32; 200];
+        hard[2 * 10] = 1.08;
+        m3.feed(&hard, 0, 100, rate);
+        assert_eq!(m3.lamp(0), Lamp::Red, "más de 0,5 dB de exceso");
+        // Las muestras seguidas también cuentan si caen justo en el corte entre dos lecturas.
+        let mut m4 = Meter::default();
+        let mut cut = vec![0.5f32; 200];
+        cut[2 * 98] = 1.02;
+        cut[2 * 99] = 1.02;
+        m4.feed(&cut, 0, 100, rate);
+        let mut next = vec![0.5f32; 200];
+        next[0] = 1.02;
+        m4.feed(&next, 0, 100, rate);
+        assert_eq!(m4.lamp(0), Lamp::Red, "la racha cruza dos lecturas");
         m.feed(&tone(1.4, 100), 0, 100, rate);
         assert_eq!(m.lamp(1), Lamp::Red);
         // El nivel cae con una cola corta y el piloto lo sigue; el máximo se queda hasta que un clic lo borra.

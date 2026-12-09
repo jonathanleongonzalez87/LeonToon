@@ -67,7 +67,7 @@ impl Prop {
     /// Mínimo y máximo de una propiedad de audio.
     pub fn audio_range(self) -> (f32, f32) {
         match self {
-            Prop::Gain => (-60.0, 12.0),
+            Prop::Gain => (-24.0, 12.0),
             Prop::Pan => (-1.0, 1.0),
             Prop::EqHi | Prop::EqMid | Prop::EqLo => (-15.0, 15.0),
             _ => (0.0, 1.0),
