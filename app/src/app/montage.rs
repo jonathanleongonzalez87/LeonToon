@@ -88,7 +88,8 @@ enum Act {
     SetBlend(usize, Blend),
     SetParent(usize, Option<usize>),
     Stopwatch(usize, Prop),
-    EditValue(usize, XKey, XKey),
+    /// Cambia valores de la fila `Prop` (su cabeza) en el cuadro actual: la transformación nueva y la anterior.
+    EditValue(usize, XKey, XKey, Prop),
     /// Cambia el valor de una propiedad de audio en el cuadro actual (con cronómetro pone clave; sin él, cambia el valor fijo).
     AudioEdit(usize, Prop, f32),
     AddKey(usize, Prop, u32),
@@ -127,7 +128,7 @@ struct Info {
     parent: Option<usize>,
     in_f: u32,
     out_f: u32,
-    animated: [bool; 6],
+    animated: [bool; Prop::COUNT],
     /// Qué propiedades de audio tienen claves (en el orden de `Prop::AUDIO`).
     audio_animated: [bool; 8],
     key_frames: Vec<u32>,
@@ -139,25 +140,28 @@ struct Info {
     collapsed: bool,
 }
 
-/// Qué filas salen. `hidden[li]`: la capa está en una colección plegada. `animated[li][p]`: la propiedad `p` de la capa `li` tiene claves. Las capas tímidas se ocultan con el botón
+/// Qué filas salen. `hidden[li]`: la capa está en una colección plegada. `is3d[li]`: capa 3D o cámara (filas 3D); `camera[li]`: es la cámara.
+/// `animated[li][p]`: la propiedad `p` (`Prop::index`) de la capa `li` tiene claves. Cada fila lleva el nombre de su cabeza (x, y y z juntas). Las capas tímidas se ocultan con el botón
 /// maestro (menos la elegida).
 #[cfg(test)]
-pub(super) fn build_rows(shy: &[bool], hidden: &[bool], is3d: &[bool], animated: &[[bool; 6]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
-    build_rows_ex(shy, hidden, is3d, animated, &[], &[], cl, hide_shy, open, reveal)
+pub(super) fn build_rows(shy: &[bool], hidden: &[bool], is3d: &[bool], animated: &[[bool; Prop::COUNT]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
+    build_rows_ex(shy, hidden, is3d, &[], animated, &[], &[], cl, hide_shy, open, reveal)
 }
 
 /// Como `build_rows`, sabiendo cuáles son capas de audio (`audio`) y qué propiedades de audio tienen claves (`audio_animated`): una capa
 /// de audio muestra sus propiedades de audio (ganancia, paneo, EQ, silencio, reverb y eco) y nunca las de imagen.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_rows_ex(shy: &[bool], hidden: &[bool], is3d: &[bool], animated: &[[bool; 6]], audio: &[bool], audio_animated: &[[bool; 8]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
+pub(super) fn build_rows_ex(shy: &[bool], hidden: &[bool], is3d: &[bool], camera: &[bool], animated: &[[bool; Prop::COUNT]], audio: &[bool], audio_animated: &[[bool; 8]], cl: usize, hide_shy: bool, open: &[bool], reveal: &Option<Reveal>) -> Vec<Row> {
     let mut out = Vec::new();
     for li in 0..shy.len() {
         if (hide_shy && shy[li] && li != cl) || hidden.get(li).copied().unwrap_or(false) {
             continue;
         }
         out.push(Row::Layer(li));
-        // La profundidad (eje Z) solo la tienen las capas 3D.
-        let keep = |p: &Prop| *p != Prop::Depth || is3d.get(li).copied().unwrap_or(false);
+        // Las filas 3D (anclaje, posición y escala con z, orientación y rotaciones X e Y) solo las tienen las capas 3D y la cámara.
+        let space = is3d.get(li).copied().unwrap_or(false);
+        let cam = camera.get(li).copied().unwrap_or(false);
+        let heads = Prop::rows_for(cam, space, false);
         let is_audio = audio.get(li).copied().unwrap_or(false);
         let props: Vec<Prop> = if is_audio {
             match reveal {
@@ -167,17 +171,24 @@ pub(super) fn build_rows_ex(shy: &[bool], hidden: &[bool], is3d: &[bool], animat
             }
         } else {
             match reveal {
-            Some(Reveal::Animated) => Prop::ALL.iter().copied().filter(|p| animated[li][*p as usize] && keep(p)).collect(),
+            // «U» muestra también lo animado que la cámara no despliega (anclaje, escala, opacidad).
+            Some(Reveal::Animated) => {
+                let mut all = Prop::rows_for(false, space, false).to_vec();
+                if cam {
+                    all.push(Prop::Interest);
+                }
+                all.into_iter().filter(|p| p.row_members(space).iter().any(|m| animated[li][m.index()])).collect()
+            }
             Some(Reveal::Props(ks)) => {
                 if li == cl {
-                    ks.iter().copied().filter(|p| keep(p)).collect()
+                    heads.iter().copied().filter(|p| ks.contains(p)).collect()
                 } else {
                     Vec::new()
                 }
             }
             None => {
                 if open.get(li).copied().unwrap_or(false) {
-                    Prop::ALL.iter().copied().filter(|p| keep(p)).collect()
+                    heads.to_vec()
                 } else {
                     Vec::new()
                 }
@@ -215,14 +226,33 @@ pub(super) fn reveal_after(cur: &Option<Reveal>, p: Prop, add: bool) -> Option<R
     }
 }
 
+/// «R» en una capa 3D o la cámara abre las cuatro rotaciones juntas (como After Effects); con Mayús suma o quita ese grupo.
+pub(super) fn reveal_rotations_after(cur: &Option<Reveal>, add: bool) -> Option<Reveal> {
+    const GROUP: [Prop; 4] = [Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation];
+    match cur {
+        Some(Reveal::Props(ks)) if add && ks.contains(&Prop::Rotation) => {
+            let rest: Vec<Prop> = ks.iter().copied().filter(|k| !GROUP.contains(k)).collect();
+            if rest.is_empty() { None } else { Some(Reveal::Props(rest)) }
+        }
+        Some(Reveal::Props(ks)) if add => {
+            let mut ks = ks.clone();
+            ks.extend(GROUP);
+            ks.sort();
+            Some(Reveal::Props(ks))
+        }
+        Some(Reveal::Props(ks)) if !add && GROUP.iter().all(|g| ks.contains(g)) && ks.len() == GROUP.len() => None,
+        _ => Some(Reveal::Props(GROUP.to_vec())),
+    }
+}
+
 fn prop_key(p: Prop) -> &'static str {
     match p {
         Prop::Anchor => "A",
         Prop::Position => "P",
         Prop::Scale => "S",
-        Prop::Rotation => "R",
+        Prop::Rotation | Prop::Orient | Prop::RotX | Prop::RotY => "R",
         Prop::Opacity => "T",
-        Prop::Depth => "Z",
+        Prop::Interest => "I",
         _ => "",
     }
 }
@@ -243,12 +273,13 @@ impl LeonApp {
         let n = self.project.layers.len();
         self.mt.open.resize(n, false);
         let shy: Vec<bool> = self.project.layers.iter().map(|l| l.shy).collect();
-        let animated: Vec<[bool; 6]> = self.project.layers.iter().map(|l| Prop::ALL.map(|p| l.tracks.has(p))).collect();
+        let animated: Vec<[bool; Prop::COUNT]> = self.project.layers.iter().map(|l| Prop::EVERY.map(|p| l.tracks.has(p))).collect();
         let hidden: Vec<bool> = (0..n).map(|li| self.project.is_hidden_by_fold(li)).collect();
         let is3d: Vec<bool> = self.project.layers.iter().map(|l| l.is3d || l.kind == LayerKind::Camera).collect();
         let audio: Vec<bool> = self.project.layers.iter().map(|l| l.kind == LayerKind::Audio).collect();
         let audio_animated: Vec<[bool; 8]> = self.project.layers.iter().map(|l| Prop::AUDIO.map(|p| l.tracks.has(p))).collect();
-        build_rows_ex(&shy, &hidden, &is3d, &animated, &audio, &audio_animated, self.cl, self.hide_shy, &self.mt.open, &self.mt.reveal)
+        let camera: Vec<bool> = self.project.layers.iter().map(|l| l.kind == LayerKind::Camera).collect();
+        build_rows_ex(&shy, &hidden, &is3d, &camera, &animated, &audio, &audio_animated, self.cl, self.hide_shy, &self.mt.open, &self.mt.reveal)
     }
 
     /// Ctrl + Mayús + D (como en After Effects): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté,
@@ -277,13 +308,11 @@ impl LeonApp {
             return true;
         }
         let table = [(Key::A, Prop::Anchor), (Key::P, Prop::Position), (Key::S, Prop::Scale), (Key::R, Prop::Rotation), (Key::T, Prop::Opacity)];
+        let space = self.project.layers.get(self.cl).map_or(false, |l| l.is3d || l.kind == LayerKind::Camera);
         for (key, p) in table {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key)) {
-                self.mt.reveal = reveal_after(&self.mt.reveal, p, true);
-                return true;
-            }
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
-                self.mt.reveal = reveal_after(&self.mt.reveal, p, false);
+            let add = ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key));
+            if add || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                self.mt.reveal = if p == Prop::Rotation && space { reveal_rotations_after(&self.mt.reveal, add) } else { reveal_after(&self.mt.reveal, p, add) };
                 return true;
             }
         }
@@ -443,7 +472,7 @@ impl LeonApp {
                     parent: l.parent.and_then(|u| self.project.index_of_uid(u)),
                     in_f: l.in_f,
                     out_f: l.out_frame(len),
-                    animated: Prop::ALL.map(|p| l.tracks.has(p)),
+                    animated: Prop::EVERY.map(|p| l.tracks.has(p)),
                     audio_animated: Prop::AUDIO.map(|p| l.tracks.has(p)),
                     key_frames: l.tracks.frames().into_iter().collect(),
                     is_col: l.kind == LayerKind::Collection,
@@ -586,7 +615,8 @@ impl LeonApp {
                     }
                 }
                 Row::Prop(li, p) => {
-                    let frames = self.project.layers[li].tracks.prop_frames(p);
+                    let frames = self.project.layers[li].tracks.row_frames(p, infos[li].is3d);
+                    let frames = if p.is_audio() { self.project.layers[li].tracks.prop_frames(p).into_iter().collect() } else { frames };
                     for kf in frames {
                         if kf + 1 < f0 || kf > f1 {
                             continue;
@@ -843,7 +873,8 @@ impl LeonApp {
                 }
                 Row::Prop(li, p) => {
                     painter.rect_filled(full, 0.0, Color32::from_rgb(0x20, 0x1f, 0x1e));
-                    let animated = if p.is_audio() { infos[li].audio_animated[p as usize - Prop::AUDIO[0] as usize] } else { infos[li].animated[p as usize] };
+                    let space = infos[li].is3d;
+                    let animated = if p.is_audio() { infos[li].audio_animated[p as usize - Prop::AUDIO[0] as usize] } else { p.row_members(space).iter().any(|m| infos[li].animated[m.index()]) };
                     let ix = lx + W_EYE + W_SOLO + W_LOCK + W_LABEL + 36.0;
                     // Cronómetro
                     let sw = Rect::from_min_size(Pos2::new(ix, y), Vec2::new(20.0, rh));
@@ -856,7 +887,7 @@ impl LeonApp {
                     if resp_sw.on_hover_text(if animated { "Cronómetro activo: pulsa para dejar de animar esta propiedad (borra sus claves)" } else { "Pulsa para animar esta propiedad desde el cuadro actual" }).clicked() {
                         acts.push(Act::Stopwatch(li, p));
                     }
-                    painter.text(Pos2::new(ix + 26.0, y + rh / 2.0), Align2::LEFT_CENTER, p.name(), FontId::proportional(11.5), TX);
+                    painter.text(Pos2::new(ix + 26.0, y + rh / 2.0), Align2::LEFT_CENTER, p.row_label(space), FontId::proportional(11.5), TX);
                     painter.text(Pos2::new(ix + 26.0 + 100.0, y + rh / 2.0), Align2::LEFT_CENTER, prop_key(p), FontId::proportional(9.5), INK3);
                     // Propiedades de audio: valor en este cuadro (con claves o fijo), con su unidad.
                     if p.is_audio() {
@@ -889,38 +920,86 @@ impl LeonApp {
                         if v != cur {
                             acts.push(Act::AudioEdit(li, p, v));
                         }
-                    } else {                        // Valor en este cuadro, editable.
-                        let now = self.project.layers[li].transform_at(frame);
-                        let mut v = p.of(&now);
-                        let two = matches!(p, Prop::Anchor | Prop::Position);
-                        let vr = Rect::from_min_size(Pos2::new(lx + left_w - if two { 150.0 } else { 82.0 }, y + 2.0), Vec2::new(if two { 144.0 } else { 78.0 }, rh - 4.0));
-                        let mut changed = false;
+                    } else {
+                        // Valor en este cuadro, editable: una, dos o tres casillas (x, y, z) según la fila.
+                        let l = &self.project.layers[li];
+                        let now = l.transform_at(frame);
+                        let (sp, z_base) = (&now.sp, l.depth);
+                        // Los valores que se ven y cuántos: la Z de la posición es la profundidad total; la escala Y y Z, su proporción por la X.
+                        let (mut v, n): ([f32; 3], usize) = match p {
+                            Prop::Anchor => ([now.ax, now.ay, sp.az], if space { 3 } else { 2 }),
+                            Prop::Position => ([now.x, now.y, l.depth_at(frame)], if space { 3 } else { 2 }),
+                            Prop::Scale => ([now.s, now.s * sp.ky, now.s * sp.kz], if space { 3 } else { 1 }),
+                            Prop::Orient => ([sp.ox, sp.oy, sp.oz], 3),
+                            Prop::Interest => (sp.poi, 3),
+                            Prop::RotX => ([sp.rx, 0.0, 0.0], 1),
+                            Prop::RotY => ([sp.ry, 0.0, 0.0], 1),
+                            Prop::Rotation => ([now.r, 0.0, 0.0], 1),
+                            _ => ([now.o, 0.0, 0.0], 1),
+                        };
+                        let width = [78.0, 78.0, 112.0, 150.0][n];
+                        let vr = Rect::from_min_size(Pos2::new(lx + left_w - width - 6.0, y + 2.0), Vec2::new(width, rh - 4.0));
+                        let mut ch = [false; 3];
                         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(vr).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
-                            match p {
-                                Prop::Anchor | Prop::Position => {
-                                    changed |= ui.add(egui::DragValue::new(&mut v[0]).speed(1.0).max_decimals(1).prefix("x ")).changed();
-                                    changed |= ui.add(egui::DragValue::new(&mut v[1]).speed(1.0).max_decimals(1).prefix("y ")).changed();
-                                }
-                                Prop::Scale => changed |= ui.add(egui::DragValue::new(&mut v[0]).speed(0.01).max_decimals(2)).changed(),
-                                Prop::Rotation => changed |= ui.add(egui::DragValue::new(&mut v[0]).speed(1.0).max_decimals(1).suffix("°")).changed(),
-                                Prop::Opacity => changed |= ui.add(egui::DragValue::new(&mut v[0]).speed(0.01).max_decimals(2).range(0.0..=1.0)).changed(),
-                                Prop::Depth => changed |= ui.add(egui::DragValue::new(&mut v[0]).speed(2.0).max_decimals(0).prefix("z ")).changed(),
-                                _ => {}
+                            for i in 0..n {
+                                let dv = if n == 1 {
+                                    match p {
+                                        Prop::Scale => egui::DragValue::new(&mut v[0]).speed(0.01).max_decimals(2),
+                                        Prop::Opacity => egui::DragValue::new(&mut v[0]).speed(0.01).max_decimals(2).range(0.0..=1.0),
+                                        _ => egui::DragValue::new(&mut v[0]).speed(1.0).max_decimals(1).suffix("°"),
+                                    }
+                                } else {
+                                    let (pre, speed, dec) = match (p, i) {
+                                        (Prop::Scale, _) => (["x ", "y ", "z "][i], 0.01, 2),
+                                        (Prop::Orient, _) => (["x ", "y ", "z "][i], 1.0, 1),
+                                        (Prop::Position, 2) => ("z ", 2.0, 0),
+                                        _ => (["x ", "y ", "z "][i], 1.0, 1),
+                                    };
+                                    egui::DragValue::new(&mut v[i]).speed(speed).max_decimals(dec).prefix(pre)
+                                };
+                                ch[i] = ui.add(dv).changed();
                             }
                         });
-                        if changed {
+                        if ch.iter().any(|c| *c) {
                             let mut new = now;
                             match p {
-                                Prop::Anchor => (new.ax, new.ay) = (v[0], v[1]),
-                                Prop::Position => (new.x, new.y) = (v[0], v[1]),
-                                Prop::Scale => new.s = v[0],
+                                Prop::Anchor => {
+                                    (new.ax, new.ay) = (v[0], v[1]);
+                                    if space {
+                                        new.sp.az = v[2];
+                                    }
+                                }
+                                Prop::Position => {
+                                    (new.x, new.y) = (v[0], v[1]);
+                                    if space {
+                                        new.dz = v[2] - z_base;
+                                    }
+                                }
+                                Prop::Scale => {
+                                    if ch[0] {
+                                        new.s = v[0];
+                                    }
+                                    // Escala Y y Z guardan una proporción: sin escala X no hay a qué compararla.
+                                    if now.s.abs() >= 1e-4 {
+                                        if ch[1] {
+                                            new.sp.ky = v[1] / now.s;
+                                        }
+                                        if ch[2] {
+                                            new.sp.kz = v[2] / now.s;
+                                        }
+                                    }
+                                }
+                                Prop::Orient => (new.sp.ox, new.sp.oy, new.sp.oz) = (v[0], v[1], v[2]),
+                                Prop::Interest => new.sp.poi = v,
+                                Prop::RotX => new.sp.rx = v[0],
+                                Prop::RotY => new.sp.ry = v[0],
                                 Prop::Rotation => new.r = v[0],
-                                Prop::Opacity => new.o = v[0].clamp(0.0, 1.0),
-                                Prop::Depth => new.dz = v[0],
-                                _ => {}
+                                _ => new.o = v[0].clamp(0.0, 1.0),
                             }
-                            acts.push(Act::EditValue(li, new, now));
+                            if new != now {
+                                acts.push(Act::EditValue(li, new, now, p));
+                            }
                         }
                     }
                 }
@@ -1061,9 +1140,22 @@ impl LeonApp {
             }
             Act::Stopwatch(li, p) => {
                 self.cl = li;
+                let space = self.project.layers[li].is3d || self.project.layers[li].kind == LayerKind::Camera;
                 if p.is_audio() {
                     self.checkpoint();
                     self.project.layers[li].audio_stopwatch(p, frame);
+                } else if p.row_members(space).len() > 1 {
+                    // Una fila con x, y y z: el cronómetro anima o deja de animar todas sus propiedades juntas.
+                    if !self.project.layers[li].locked {
+                        let l = &mut self.project.layers[li];
+                        if l.tracks.row_has(p, space) {
+                            l.tracks.row_clear(p, space);
+                            self.say(format!("{}: sin animar", p.row_label(space)));
+                        } else {
+                            l.tracks.row_set_key(p, space, frame);
+                            self.say(format!("{}: animada desde el fotograma {}", p.row_label(space), frame + 1));
+                        }
+                    }
                 } else {
                     self.toggle_stopwatch(p);
                 }
@@ -1073,14 +1165,21 @@ impl LeonApp {
                     self.project.layers[li].audio_set(p, frame, v);
                 }
             }
-            Act::EditValue(li, new, old) => {
+            Act::EditValue(li, new, old, head) => {
                 if !self.project.layers[li].locked {
-                    self.project.layers[li].tracks.set_changed(frame, &new, &old);
+                    let space = self.project.layers[li].is3d || self.project.layers[li].kind == LayerKind::Camera;
+                    let t = &mut self.project.layers[li].tracks;
+                    t.set_changed(frame, &new, &old);
+                    // Un rombo es una clave en todas las propiedades de la fila: las demás reciben la suya con su valor de ahora.
+                    t.row_fill_at(head, space, frame);
                 }
             }
             Act::AddKey(li, p, f) => {
                 let l = &mut self.project.layers[li];
-                if p.is_audio() {
+                let space = l.is3d || l.kind == LayerKind::Camera;
+                if !p.is_audio() && p.row_members(space).len() > 1 {
+                    l.tracks.row_set_key(p, space, f);
+                } else if p.is_audio() {
                     // Una clave de audio guarda el valor que tiene la propiedad en ese cuadro (fijo o animado).
                     let v = l.audio_value(p, f);
                     l.tracks.set(p, f, [v, 0.0], p.audio_interp());
@@ -1090,10 +1189,20 @@ impl LeonApp {
                 }
             }
             Act::DeleteKey(li, p, f) => {
-                self.project.layers[li].tracks.remove_prop_at(p, f);
+                let space = self.project.layers[li].is3d || self.project.layers[li].kind == LayerKind::Camera;
+                if p.is_audio() {
+                    self.project.layers[li].tracks.remove_prop_at(p, f);
+                } else {
+                    self.project.layers[li].tracks.row_remove_key(p, space, f);
+                }
             }
             Act::MoveKey(li, p, from, to) => {
-                self.project.layers[li].tracks.move_key(p, from, to);
+                let space = self.project.layers[li].is3d || self.project.layers[li].kind == LayerKind::Camera;
+                if p.is_audio() {
+                    self.project.layers[li].tracks.move_key(p, from, to);
+                } else {
+                    self.project.layers[li].tracks.row_move_key(p, space, from, to);
+                }
             }
             Act::BarIn(li, f) => {
                 let len = self.project.length;
@@ -1180,8 +1289,8 @@ fn diamond(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
 mod tests {
     use super::*;
 
-    fn animated(n: usize) -> Vec<[bool; 6]> {
-        vec![[false; 6]; n]
+    fn animated(n: usize) -> Vec<[bool; Prop::COUNT]> {
+        vec![[false; Prop::COUNT]; n]
     }
 
     #[test]
@@ -1213,11 +1322,12 @@ mod tests {
     fn la_profundidad_solo_sale_en_las_capas_3d() {
         let shy = [false, false];
         let open = [true, true];
-        // La capa 0 es 2D y la 1 es 3D: la 3D tiene una propiedad más (Profundidad).
+        // La capa 0 es 2D y la 1 es 3D: la 3D tiene las filas de espacio (orientación y rotaciones X e Y) y la Z va dentro de Posición.
         let rows = build_rows(&shy, &[false; 2], &[false, true], &animated(2), 0, false, &open, &None);
         let props = |li: usize| rows.iter().filter(|r| matches!(r, Row::Prop(l, _) if *l == li)).count();
-        assert_eq!((props(0), props(1)), (5, 6));
-        assert!(rows.contains(&Row::Prop(1, Prop::Depth)) && !rows.contains(&Row::Prop(0, Prop::Depth)));
+        assert_eq!((props(0), props(1)), (5, 8));
+        assert!(!rows.contains(&Row::Prop(1, Prop::Depth)) && !rows.contains(&Row::Prop(0, Prop::Orient)));
+        assert!(rows.contains(&Row::Prop(1, Prop::Orient)) && rows.contains(&Row::Prop(1, Prop::RotY)));
     }
 
     #[test]
@@ -1255,5 +1365,57 @@ mod tests {
         assert_eq!(reveal_after(&c, Prop::Opacity, true), None);
         // Otra tecla sin Mayús sustituye.
         assert_eq!(reveal_after(&b, Prop::Scale, false), Some(Reveal::Props(vec![Prop::Scale])));
+    }
+
+    #[test]
+    fn la_camara_muestra_posicion_y_rotaciones_sin_anclaje_escala_ni_opacidad() {
+        let shy = [false];
+        let open = [true];
+        let rows = build_rows_ex(&shy, &[false], &[true], &[true], &animated(1), &[], &[], 0, false, &open, &None);
+        let heads: Vec<Prop> = rows.iter().filter_map(|r| if let Row::Prop(_, p) = r { Some(*p) } else { None }).collect();
+        assert_eq!(heads, vec![Prop::Position, Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation]);
+        // Con claves en la opacidad, «U» la muestra aunque la cámara no la despliegue.
+        let mut an = animated(1);
+        an[0][Prop::Opacity.index()] = true;
+        let rows = build_rows_ex(&shy, &[false], &[true], &[true], &an, &[], &[], 0, false, &[false], &Some(Reveal::Animated));
+        assert_eq!(rows, vec![Row::Layer(0), Row::Prop(0, Prop::Opacity)]);
+    }
+
+    #[test]
+    fn una_capa_3d_muestra_las_ocho_filas_y_las_2d_las_cinco_de_siempre() {
+        let heads = |is3d: bool| {
+            let rows = build_rows(&[false], &[false], &[is3d], &animated(1), 0, false, &[true], &None);
+            rows.iter().filter_map(|r| if let Row::Prop(_, p) = r { Some(*p) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(heads(false), vec![Prop::Anchor, Prop::Position, Prop::Scale, Prop::Rotation, Prop::Opacity]);
+        assert_eq!(heads(true), vec![Prop::Anchor, Prop::Position, Prop::Scale, Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation, Prop::Opacity]);
+    }
+
+    #[test]
+    fn una_clave_en_z_enciende_la_fila_de_posicion_y_la_u_la_muestra() {
+        let mut an = animated(1);
+        an[0][Prop::Depth.index()] = true;
+        let rows = build_rows(&[false], &[false], &[true], &an, 0, false, &[false], &Some(Reveal::Animated));
+        assert_eq!(rows, vec![Row::Layer(0), Row::Prop(0, Prop::Position)]);
+    }
+
+    #[test]
+    fn r_en_una_capa_3d_abre_las_cuatro_rotaciones_y_otra_vez_las_cierra() {
+        let a = reveal_rotations_after(&None, false);
+        assert_eq!(a, Some(Reveal::Props(vec![Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation])));
+        assert_eq!(reveal_rotations_after(&a, false), None);
+        // Con Mayús suma el grupo a lo que ya se ve, y de nuevo lo quita.
+        let p = Some(Reveal::Props(vec![Prop::Position]));
+        let b = reveal_rotations_after(&p, true);
+        assert!(matches!(&b, Some(Reveal::Props(ks)) if ks.len() == 5));
+        assert_eq!(reveal_rotations_after(&b, true), p);
+        // Las filas salen en el orden de la capa y no se repiten.
+        let rows = build_rows(&[false], &[false], &[true], &animated(1), 0, false, &[false], &a);
+        assert_eq!(rows, vec![Row::Layer(0), Row::Prop(0, Prop::Orient), Row::Prop(0, Prop::RotX), Row::Prop(0, Prop::RotY), Row::Prop(0, Prop::Rotation)]);
+    }
+
+    #[test]
+    fn con_dos_nodos_la_camara_muestra_punto_de_interes_posicion_y_rotacion_z() {
+        assert_eq!(Prop::rows_for(true, true, true), &[Prop::Interest, Prop::Position, Prop::Rotation]);
     }
 }

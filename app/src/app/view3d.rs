@@ -25,10 +25,12 @@ pub(super) struct GizDrag {
     pub xk: XKey,
 }
 
+#[derive(Clone, Copy)]
 struct Cam {
     x: f32,
     y: f32,
     z: f32,
+    r: f32,
 }
 
 /// Cámara virtual de la vista 3D (prototipo: `proj`).
@@ -51,6 +53,13 @@ impl Proj {
         let d = if self.cam_view { -self.cs.z } else { 5600.0 };
         let (ox, oy) = if self.cam_view { (self.cs.x, self.cs.y) } else { (0.0, 0.0) };
         let (xx, yy) = (x - self.pw / 2.0 - ox, y - self.ph / 2.0 - oy);
+        // El giro de la cámara gira lo que ve alrededor del centro del encuadre.
+        let (xx, yy) = if self.cam_view {
+            let (sr, cr) = (-self.cs.r).to_radians().sin_cos();
+            (xx * cr - yy * sr, xx * sr + yy * cr)
+        } else {
+            (xx, yy)
+        };
         let (yaw, pit) = if self.cam_view { (0.0, 0.0) } else { (self.yaw.to_radians(), self.pit.to_radians()) };
         let (sy, cy) = yaw.sin_cos();
         let (sp, cp) = pit.sin_cos();
@@ -71,10 +80,10 @@ impl LeonApp {
         for l in &self.project.layers {
             if l.kind == LayerKind::Camera && l.visible {
                 let t = l.transform_at(self.frame);
-                return Cam { x: t.x, y: t.y, z: l.depth_at(self.frame) };
+                return Cam { x: t.x, y: t.y, z: l.depth_at(self.frame), r: t.r };
             }
         }
-        Cam { x: 0.0, y: 0.0, z: -CAM_DIST }
+        Cam { x: 0.0, y: 0.0, z: -CAM_DIST, r: 0.0 }
     }
 
     fn proj3(&self, rect: Rect, n_w: f32) -> Proj {
@@ -400,6 +409,8 @@ impl LeonApp {
         for (i, _) in &order {
             let l = &self.project.layers[*i];
             let sel = *i == self.cl;
+            // Las capas 2D están fijas a la cámara: no las mueven su posición, su giro ni su distancia.
+            let vl = Proj { cs: if l.is3d { v.cs } else { Cam { x: 0.0, y: 0.0, z: -CAM_DIST, r: 0.0 } }, ..v };
             let z = l.z_at(f);
             let ls = 1.0_f32;
             // La transformación incluye la de sus madres y la de sus colecciones.
@@ -407,25 +418,35 @@ impl LeonApp {
             let [cx, cy] = t.center(pw, ph);
             let c = (cx, cy);
             if l.kind == LayerKind::Null {
-                let q = v.p(c.0, c.1, z).0;
+                let q = vl.p(c.0, c.1, z).0;
                 let col = if sel { ACCENT } else { Color32::from_rgb(0xb7, 0xa2, 0xe6) };
                 let r = Rect::from_center_size(q, Vec2::splat(20.0));
                 painter.add(Shape::dashed_line(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], stk(1.2, col), 3.0, 3.0));
                 continue;
             }
+            // Una capa inclinada (rotación X/Y, orientación, escala por eje o anclaje Z) se proyecta punto a punto con su matriz 3D;
+            // si no, como siempre (el marco queda en el plano de la capa).
+            let tilted = l.is3d && t.needs_homography();
             let corners: Vec<Pos2> = [(-30.0, -30.0), (pw + 30.0, -30.0), (pw + 30.0, ph + 30.0), (-30.0, ph + 30.0)]
                 .iter()
-                .map(|(qx, qy)| v.p(pw / 2.0 + (qx - pw / 2.0) * ls, ph / 2.0 + (qy - ph / 2.0) * ls, z).0)
+                .map(|(qx, qy)| {
+                    if tilted {
+                        let q = t.apply3(pw, ph, [*qx, *qy]);
+                        vl.p(q[0], q[1], z + q[2]).0
+                    } else {
+                        vl.p(pw / 2.0 + (qx - pw / 2.0) * ls, ph / 2.0 + (qy - ph / 2.0) * ls, z).0
+                    }
+                })
                 .collect();
             if l.kind == LayerKind::Solid {
                 painter.add(Shape::convex_polygon(corners.clone(), with_alpha(c32(l.solid), l.opacity * t.o * op), EStroke::NONE));
             } else if l.is3d && l.plane == 0 && Some(*i) == farthest {
                 painter.add(Shape::convex_polygon(corners.clone(), with_alpha(c32(self.project.background), 0.5), EStroke::NONE));
-            } else if !v.cam_view {
+            } else if !vl.cam_view {
                 let fill = if sel { Color32::from_rgba_unmultiplied(253, 103, 36, 18) } else { Color32::from_rgba_unmultiplied(220, 235, 245, 13) };
                 painter.add(Shape::convex_polygon(corners.clone(), fill, EStroke::NONE));
             }
-            if !v.cam_view {
+            if !vl.cam_view {
                 let mut ring = corners.clone();
                 ring.push(corners[0]);
                 if sel {
@@ -439,17 +460,17 @@ impl LeonApp {
             // Dibujo de la capa en su plano
             if let Some(d) = l.drawing_at(f) {
                 let map = |p: [f32; 2]| {
-                    let q = t.apply(pw, ph, p);
-                    v.p(c.0 + (q[0] - c.0) * ls, c.1 + (q[1] - c.1) * ls, z).0
+                    let q = if tilted { t.apply3(pw, ph, p) } else { let q = t.apply(pw, ph, p); [q[0], q[1], 0.0] };
+                    vl.p(c.0 + (q[0] - c.0) * ls, c.1 + (q[1] - c.1) * ls, z + q[2]).0
                 };
-                let sc = v.p(c.0, c.1, z).1 * v.k * ls * t.s.abs();
+                let sc = vl.p(c.0, c.1, z).1 * vl.k * ls * t.s.abs();
                 let alpha = l.opacity * t.o * op;
                 super::canvas::paint_raster(&painter, d, &map, alpha, 0);
                 for s in &d.strokes {
                     paint_stroke(&painter, s, &map, sc, None, alpha);
                 }
             }
-            if !v.cam_view {
+            if !vl.cam_view {
                 let tint = match (l.is3d, l.plane) {
                     (true, 0) => Color32::from_rgb(0x8f, 0xb3, 0xcf),
                     (true, 2) => Color32::from_rgb(0xa8, 0xcf, 0x8f),
@@ -602,5 +623,37 @@ impl LeonApp {
         hud::pill_frame().show(&mut c, |ui| {
             ui.label(RichText::new("Clic central: orbitar").size(12.0).color(MU));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Interp, Layer, Project};
+    use crate::tracks::Prop;
+
+    #[test]
+    fn en_la_vista_de_camara_una_capa_inclinada_se_proyecta_como_su_homografia() {
+        let mut p = Project::blank(400, 200, 24, 10);
+        p.layers.clear();
+        let mut l = Layer::new("a");
+        l.is3d = true;
+        l.depth = -300.0;
+        l.tracks.set(Prop::RotY, 0, [45.0, 0.0], Interp::Linear);
+        l.tracks.set(Prop::RotX, 0, [-20.0, 0.0], Interp::Linear);
+        l.tracks.set(Prop::Position, 0, [30.0, -10.0], Interp::Linear);
+        p.layers.push(l);
+        let (pw, ph) = (400.0, 200.0);
+        // Vista de cámara con la cámara por defecto, a escala 1 y centrada en el encuadre.
+        let v = Proj { cam_view: true, cs: Cam { x: 0.0, y: 0.0, z: -CAM_DIST, r: 0.0 }, yaw: 0.0, pit: 0.0, ortho: false, pw, ph, cx: pw / 2.0, cy: ph / 2.0, k: 1.0 };
+        let t = p.effective_flat_at(0, 0);
+        let hm = p.layer_homography(0, 0).expect("inclinada");
+        let z = p.layers[0].z_at(0);
+        for c in [[0.0, 0.0], [pw, 0.0], [pw, ph], [0.0, ph]] {
+            let q = t.apply3(pw, ph, c);
+            let got = v.p(q[0], q[1], z + q[2]).0;
+            let want = crate::space3d::project(&hm, c).expect("delante de la cámara");
+            assert!((got.x - want[0]).abs() < 0.5 && (got.y - want[1]).abs() < 0.5, "{c:?}: {got:?} vs {want:?}");
+        }
     }
 }

@@ -35,15 +35,43 @@ pub enum Prop {
     /// Efectos: cuánta reverberación y cuánto eco se mezclan (de 0 a 1).
     Reverb,
     Echo,
+    // ---- Propiedades 3D (capas 3D y cámara). Van al final para no mover los discriminantes de las anteriores. ----
+    /// Anclaje Z.
+    AnchorZ,
+    /// Escala Y y Z: una proporción respecto a la escala X (1 = uniforme), para que animar X no cambie la clave de Y.
+    ScaleY,
+    ScaleZ,
+    /// Orientación: X e Y en `v`, Z aparte.
+    Orient,
+    OrientZ,
+    RotX,
+    RotY,
+    /// Punto de interés de la cámara de dos nodos: X e Y en `v`, Z aparte.
+    Interest,
+    InterestZ,
 }
 
 impl Prop {
+    /// Cuántas propiedades hay (para los vectores indexados con `index`).
+    pub const COUNT: usize = 23;
+    /// Las propiedades 3D, una pista cada una.
+    pub const SPACE: [Prop; 9] = [Prop::AnchorZ, Prop::ScaleY, Prop::ScaleZ, Prop::Orient, Prop::OrientZ, Prop::RotX, Prop::RotY, Prop::Interest, Prop::InterestZ];
+    /// Posición de la propiedad en `EVERY` (su discriminante).
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Las de imagen (`ALL`) y las 3D: las que forman la transformación de una capa.
+    fn image() -> impl Iterator<Item = Prop> {
+        Prop::ALL.into_iter().chain(Prop::SPACE)
+    }
+
     /// Las propiedades de imagen (las de las capas visibles).
     pub const ALL: [Prop; 6] = [Prop::Anchor, Prop::Position, Prop::Scale, Prop::Rotation, Prop::Opacity, Prop::Depth];
     /// Las propiedades de una capa de audio.
     pub const AUDIO: [Prop; 8] = [Prop::Gain, Prop::Pan, Prop::EqHi, Prop::EqMid, Prop::EqLo, Prop::Mute, Prop::Reverb, Prop::Echo];
     /// Todas, para lo que afecta a las claves de cualquier capa (mover, quitar, desplazar).
-    pub const EVERY: [Prop; 14] = [
+    pub const EVERY: [Prop; Prop::COUNT] = [
         Prop::Anchor,
         Prop::Position,
         Prop::Scale,
@@ -58,6 +86,15 @@ impl Prop {
         Prop::Mute,
         Prop::Reverb,
         Prop::Echo,
+        Prop::AnchorZ,
+        Prop::ScaleY,
+        Prop::ScaleZ,
+        Prop::Orient,
+        Prop::OrientZ,
+        Prop::RotX,
+        Prop::RotY,
+        Prop::Interest,
+        Prop::InterestZ,
     ];
 
     pub fn is_audio(self) -> bool {
@@ -99,6 +136,53 @@ impl Prop {
             Prop::Mute => "Mute",
             Prop::Reverb => "Reverb",
             Prop::Echo => "Eco",
+            Prop::AnchorZ => "Anclaje Z",
+            Prop::ScaleY => "Escala Y",
+            Prop::ScaleZ => "Escala Z",
+            Prop::Orient => "Orientación",
+            Prop::OrientZ => "Orientación Z",
+            Prop::RotX => "Rotación X",
+            Prop::RotY => "Rotación Y",
+            Prop::Interest => "Punto de interés",
+            Prop::InterestZ => "Punto de interés Z",
+        }
+    }
+
+    /// El nombre de la fila del montaje (`space`: capa 3D o cámara; ahí la rotación de siempre es la del eje Z).
+    pub fn row_label(self, space: bool) -> &'static str {
+        match self {
+            Prop::Rotation if space => "Rotación Z",
+            Prop::Depth => "Posición Z",
+            _ => self.name(),
+        }
+    }
+
+    /// Las propiedades de datos que muestra una fila del montaje cuya cabeza es `self` (x, y y z en una sola fila).
+    pub fn row_members(self, space: bool) -> &'static [Prop] {
+        match (self, space) {
+            (Prop::Anchor, true) => &[Prop::Anchor, Prop::AnchorZ],
+            (Prop::Anchor, false) => &[Prop::Anchor],
+            (Prop::Position, true) => &[Prop::Position, Prop::Depth],
+            (Prop::Position, false) => &[Prop::Position],
+            (Prop::Scale, true) => &[Prop::Scale, Prop::ScaleY, Prop::ScaleZ],
+            (Prop::Scale, false) => &[Prop::Scale],
+            (Prop::Orient, _) => &[Prop::Orient, Prop::OrientZ],
+            (Prop::RotX, _) => &[Prop::RotX],
+            (Prop::RotY, _) => &[Prop::RotY],
+            (Prop::Rotation, _) => &[Prop::Rotation],
+            (Prop::Opacity, _) => &[Prop::Opacity],
+            (Prop::Interest, _) => &[Prop::Interest, Prop::InterestZ],
+            _ => &[],
+        }
+    }
+
+    /// Las filas de propiedades que se ven al desplegar una capa de imagen (la cabeza de cada una), en orden.
+    pub fn rows_for(camera: bool, space: bool, two_node: bool) -> &'static [Prop] {
+        match (camera, space, two_node) {
+            (true, _, true) => &[Prop::Interest, Prop::Position, Prop::Rotation],
+            (true, _, false) => &[Prop::Position, Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation],
+            (false, true, _) => &[Prop::Anchor, Prop::Position, Prop::Scale, Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation, Prop::Opacity],
+            (false, false, _) => &[Prop::Anchor, Prop::Position, Prop::Scale, Prop::Rotation, Prop::Opacity],
         }
     }
 
@@ -106,7 +190,7 @@ impl Prop {
     pub fn default_value(self) -> [f32; 2] {
         match self {
             Prop::Anchor | Prop::Position | Prop::Rotation | Prop::Depth => [0.0, 0.0],
-            Prop::Scale | Prop::Opacity => [1.0, 0.0],
+            Prop::Scale | Prop::Opacity | Prop::ScaleY | Prop::ScaleZ => [1.0, 0.0],
             _ => [0.0, 0.0],
         }
     }
@@ -120,6 +204,15 @@ impl Prop {
             Prop::Rotation => [k.r, 0.0],
             Prop::Opacity => [k.o, 0.0],
             Prop::Depth => [k.dz, 0.0],
+            Prop::AnchorZ => [k.sp.az, 0.0],
+            Prop::ScaleY => [k.sp.ky, 0.0],
+            Prop::ScaleZ => [k.sp.kz, 0.0],
+            Prop::Orient => [k.sp.ox, k.sp.oy],
+            Prop::OrientZ => [k.sp.oz, 0.0],
+            Prop::RotX => [k.sp.rx, 0.0],
+            Prop::RotY => [k.sp.ry, 0.0],
+            Prop::Interest => [k.sp.poi[0], k.sp.poi[1]],
+            Prop::InterestZ => [k.sp.poi[2], 0.0],
             _ => [0.0, 0.0],
         }
     }
@@ -132,6 +225,15 @@ impl Prop {
             Prop::Rotation => k.r = v[0],
             Prop::Opacity => k.o = v[0],
             Prop::Depth => k.dz = v[0],
+            Prop::AnchorZ => k.sp.az = v[0],
+            Prop::ScaleY => k.sp.ky = v[0],
+            Prop::ScaleZ => k.sp.kz = v[0],
+            Prop::Orient => (k.sp.ox, k.sp.oy) = (v[0], v[1]),
+            Prop::OrientZ => k.sp.oz = v[0],
+            Prop::RotX => k.sp.rx = v[0],
+            Prop::RotY => k.sp.ry = v[0],
+            Prop::Interest => (k.sp.poi[0], k.sp.poi[1]) = (v[0], v[1]),
+            Prop::InterestZ => k.sp.poi[2] = v[0],
             _ => {}
         }
     }
@@ -145,7 +247,8 @@ pub struct PKey {
     pub i: Interp,
 }
 
-/// Las cinco pistas de una capa. Una pista vacía significa «sin animar»: la propiedad vale su valor por defecto.
+/// Las pistas de una capa. Una pista vacía significa «sin animar»: la propiedad vale su valor por defecto. Las pistas 3D vacías no se
+/// guardan: el archivo de una capa 2D es el mismo de antes.
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Tracks {
@@ -163,6 +266,24 @@ pub struct Tracks {
     mute: BTreeMap<u32, PKey>,
     reverb: BTreeMap<u32, PKey>,
     echo: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    anchor_z: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scale_y: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scale_z: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    orient: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    orient_z: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    rot_x: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    rot_y: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    interest: BTreeMap<u32, PKey>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    interest_z: BTreeMap<u32, PKey>,
 }
 
 impl Tracks {
@@ -182,6 +303,15 @@ impl Tracks {
             Prop::Mute => &self.mute,
             Prop::Reverb => &self.reverb,
             Prop::Echo => &self.echo,
+            Prop::AnchorZ => &self.anchor_z,
+            Prop::ScaleY => &self.scale_y,
+            Prop::ScaleZ => &self.scale_z,
+            Prop::Orient => &self.orient,
+            Prop::OrientZ => &self.orient_z,
+            Prop::RotX => &self.rot_x,
+            Prop::RotY => &self.rot_y,
+            Prop::Interest => &self.interest,
+            Prop::InterestZ => &self.interest_z,
         }
     }
 
@@ -201,6 +331,15 @@ impl Tracks {
             Prop::Mute => &mut self.mute,
             Prop::Reverb => &mut self.reverb,
             Prop::Echo => &mut self.echo,
+            Prop::AnchorZ => &mut self.anchor_z,
+            Prop::ScaleY => &mut self.scale_y,
+            Prop::ScaleZ => &mut self.scale_z,
+            Prop::Orient => &mut self.orient,
+            Prop::OrientZ => &mut self.orient_z,
+            Prop::RotX => &mut self.rot_x,
+            Prop::RotY => &mut self.rot_y,
+            Prop::Interest => &mut self.interest,
+            Prop::InterestZ => &mut self.interest_z,
         }
     }
 
@@ -264,7 +403,11 @@ impl Tracks {
     /// La transformación completa de la capa en el cuadro `f`. Su `i` es la interpolación de la posición.
     pub fn eval(&self, f: u32) -> XKey {
         let mut k = XKey::default();
-        for p in Prop::ALL {
+        for p in Prop::image() {
+            // Una pista 3D sin claves vale su valor por defecto, que ya es el de `XKey::default()`.
+            if self.map(p).is_empty() && Prop::SPACE.contains(&p) {
+                continue;
+            }
             let (v, i) = self.value_at(p, f);
             p.put(&mut k, v);
             if p == Prop::Position {
@@ -288,13 +431,19 @@ impl Tracks {
             }
             self.set(p, f, p.of(k), k.i);
         }
+        // Las propiedades 3D, igual: solo si ya se animan o ya no valen su valor por defecto.
+        for p in Prop::SPACE {
+            if self.has(p) || p.of(k) != p.default_value() {
+                self.set(p, f, p.of(k), k.i);
+            }
+        }
     }
 
     /// Clave solo en las propiedades que han cambiado de `old` a `new`: así mover una capa solo anima la posición. Si lo
     /// único que cambia es la interpolación, se aplica a las claves de este cuadro (o se crean si no hay ninguna).
     pub fn set_changed(&mut self, f: u32, new: &XKey, old: &XKey) {
         let mut any = false;
-        for p in Prop::ALL {
+        for p in Prop::image() {
             if p.of(new) != p.of(old) {
                 let i = self.map(p).get(&f).map_or(new.i, |k| k.i);
                 self.set(p, f, p.of(new), i);
@@ -303,7 +452,7 @@ impl Tracks {
         }
         if new.i != old.i {
             if self.has_key_at(f) {
-                for p in Prop::ALL {
+                for p in Prop::image() {
                     if let Some(k) = self.map_mut(p).get_mut(&f) {
                         k.i = new.i;
                     }
@@ -376,6 +525,61 @@ impl Tracks {
         }
     }
 
+    // ---- Filas del montaje con varias propiedades (x, y y z en una fila): las claves se guardan por separado y se muestran juntas ----
+
+    /// ¿Alguna propiedad de la fila tiene claves (cronómetro encendido)?
+    pub fn row_has(&self, head: Prop, space: bool) -> bool {
+        head.row_members(space).iter().any(|m| self.has(*m))
+    }
+
+    /// Cuadros con clave en cualquiera de las propiedades de la fila (sus rombos).
+    pub fn row_frames(&self, head: Prop, space: bool) -> BTreeSet<u32> {
+        head.row_members(space).iter().flat_map(|m| self.map(*m).keys().copied()).collect()
+    }
+
+    /// Clave en el cuadro `f` en todas las propiedades de la fila, con el valor que tienen ahora.
+    pub fn row_set_key(&mut self, head: Prop, space: bool, f: u32) {
+        for m in head.row_members(space) {
+            let (v, i) = self.value_at(*m, f);
+            self.set(*m, f, v, i);
+        }
+    }
+
+    /// Completa el rombo del cuadro `f`: las propiedades de la fila que no tienen clave ahí la reciben con su valor actual.
+    pub fn row_fill_at(&mut self, head: Prop, space: bool, f: u32) {
+        for m in head.row_members(space) {
+            if !self.has_prop_key_at(*m, f) {
+                let (v, i) = self.value_at(*m, f);
+                self.set(*m, f, v, i);
+            }
+        }
+    }
+
+    /// Quita las claves del cuadro `f` de la fila. Devuelve true si había alguna.
+    pub fn row_remove_key(&mut self, head: Prop, space: bool, f: u32) -> bool {
+        let mut any = false;
+        for m in head.row_members(space) {
+            any |= self.map_mut(*m).remove(&f).is_some();
+        }
+        any
+    }
+
+    /// Mueve las claves de la fila de un cuadro a otro. Devuelve true si se movió alguna.
+    pub fn row_move_key(&mut self, head: Prop, space: bool, from: u32, to: u32) -> bool {
+        let mut any = false;
+        for m in head.row_members(space) {
+            any |= self.move_key(*m, from, to);
+        }
+        any
+    }
+
+    /// Deja la fila sin animar (apaga su cronómetro).
+    pub fn row_clear(&mut self, head: Prop, space: bool) {
+        for m in head.row_members(space) {
+            self.clear_prop(*m);
+        }
+    }
+
     /// Deja una propiedad sin animar (apaga su cronómetro).
     pub fn clear_prop(&mut self, p: Prop) {
         self.map_mut(p).clear();
@@ -442,7 +646,7 @@ impl Tracks {
             for x in m.values_mut() {
                 match p {
                     Prop::Opacity => x.v[0] = x.v[0].clamp(0.0, 1.0),
-                    Prop::Scale => x.v[0] = x.v[0].clamp(-50.0, 50.0),
+                    Prop::Scale | Prop::ScaleY | Prop::ScaleZ => x.v[0] = x.v[0].clamp(-50.0, 50.0),
                     p if p.is_audio() => {
                         let (lo, hi) = p.audio_range();
                         x.v[0] = x.v[0].clamp(lo, hi);
@@ -645,5 +849,130 @@ mod tests {
         // Un texto sin pistas da pistas vacías.
         let none: Tracks = serde_json::from_str("{}").unwrap();
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn los_indices_de_las_propiedades_no_se_mueven() {
+        for (i, p) in Prop::EVERY.iter().enumerate() {
+            assert_eq!(p.index(), i, "{p:?}");
+        }
+        // El audio indexa con la distancia a `Gain`: las 14 de antes siguen donde estaban.
+        assert_eq!((Prop::Depth.index(), Prop::Gain.index(), Prop::Echo.index()), (5, 6, 13));
+        assert_eq!(Prop::EVERY.len(), Prop::COUNT);
+        assert!(Prop::SPACE.iter().all(|p| p.index() >= 14));
+    }
+
+    #[test]
+    fn un_archivo_viejo_se_lee_igual_y_una_capa_2d_no_escribe_campos_nuevos() {
+        // Capa 3D guardada antes de las propiedades 3D: claves de Depth, de Position y de Rotation, sin ningún campo nuevo.
+        let old = r#"{"anchor":{},"position":{"0":{"v":[0.0,0.0]},"10":{"v":[100.0,50.0],"i":"Ease"},"20":{"v":[40.0,-30.0]}},"scale":{},"rotation":{"0":{"v":[0.0,0.0]},"30":{"v":[90.0,0.0]}},"opacity":{},"depth":{"0":{"v":[0.0,0.0]},"20":{"v":[200.0,0.0]}}}"#;
+        let t: Tracks = serde_json::from_str(old).unwrap();
+        assert!(Prop::SPACE.iter().all(|p| !t.has(*p)));
+        for f in 0..=30u32 {
+            let k = t.eval(f);
+            let (pv, _) = t.value_at(Prop::Position, f);
+            let (rv, _) = t.value_at(Prop::Rotation, f);
+            let (dv, _) = t.value_at(Prop::Depth, f);
+            assert_eq!((k.x, k.y, k.r, k.dz, k.s, k.o), (pv[0], pv[1], rv[0], dv[0], 1.0, 1.0), "cuadro {f}");
+            assert!(k.sp.is_default(), "cuadro {f}: sin propiedades 3D");
+        }
+        // Valores concretos a mano.
+        assert_eq!(t.eval(10).x, 100.0);
+        assert_eq!(t.eval(10).dz, 100.0);
+        assert_eq!(t.eval(15).r, 45.0);
+        // Guardar una capa sin propiedades 3D no escribe ninguno de los campos nuevos: es el mismo texto de antes.
+        let two_d = serde_json::to_string(&Tracks::default()).unwrap();
+        let before = r#"{"anchor":{},"position":{},"scale":{},"rotation":{},"opacity":{},"depth":{},"gain":{},"pan":{},"eq_hi":{},"eq_mid":{},"eq_lo":{},"mute":{},"reverb":{},"echo":{}}"#;
+        assert_eq!(two_d, before);
+        assert!(!serde_json::to_string(&t).unwrap().contains("rot_x"));
+    }
+
+    #[test]
+    fn las_propiedades_3d_se_guardan_y_se_leen_igual() {
+        let mut t = Tracks::default();
+        t.set(Prop::RotY, 3, [45.0, 0.0], Interp::Linear);
+        t.set(Prop::Orient, 3, [10.0, 20.0], Interp::Ease);
+        t.set(Prop::ScaleY, 3, [2.0, 0.0], Interp::Linear);
+        t.set(Prop::Interest, 3, [5.0, -5.0], Interp::Linear);
+        let s = serde_json::to_string(&t).unwrap();
+        let back: Tracks = serde_json::from_str(&s).unwrap();
+        assert_eq!(back, t);
+        let k = back.eval(3);
+        assert_eq!((k.sp.ry, k.sp.ox, k.sp.oy, k.sp.ky, k.sp.poi), (45.0, 10.0, 20.0, 2.0, [5.0, -5.0, 0.0]));
+        assert_eq!((k.sp.kz, k.sp.rx), (1.0, 0.0));
+    }
+
+    #[test]
+    fn las_filas_agrupan_las_claves_de_sus_propiedades() {
+        let mut t = Tracks::default();
+        // Posición 3D = Position + Depth: una clave en cada una, rombos en la unión.
+        t.row_set_key(Prop::Position, true, 4);
+        assert!(t.has_prop_key_at(Prop::Position, 4) && t.has_prop_key_at(Prop::Depth, 4));
+        t.set(Prop::Depth, 9, [50.0, 0.0], Interp::Linear);
+        assert_eq!(t.row_frames(Prop::Position, true).into_iter().collect::<Vec<_>>(), vec![4, 9]);
+        // En 2D la fila es solo Position.
+        assert_eq!(t.row_frames(Prop::Position, false).into_iter().collect::<Vec<_>>(), vec![4]);
+        assert!(t.row_has(Prop::Position, true) && !t.row_has(Prop::Scale, true));
+        // Completar el rombo del cuadro 9: Position recibe su clave con el valor de ahora; Depth no cambia.
+        t.row_fill_at(Prop::Position, true, 9);
+        assert!(t.has_prop_key_at(Prop::Position, 9));
+        assert_eq!(t.eval(9).dz, 50.0);
+        // Mover y borrar actúan sobre las dos.
+        assert!(t.row_move_key(Prop::Position, true, 9, 12));
+        assert_eq!(t.prop_frames(Prop::Position), vec![4, 12]);
+        assert_eq!(t.prop_frames(Prop::Depth), vec![4, 12]);
+        assert!(t.row_remove_key(Prop::Position, true, 4) && !t.row_remove_key(Prop::Position, true, 4));
+        t.row_clear(Prop::Position, true);
+        assert!(t.is_empty());
+        // Escala 3D: tres propiedades; Orientación: dos.
+        t.row_set_key(Prop::Scale, true, 0);
+        t.row_set_key(Prop::Orient, true, 0);
+        assert!(t.has(Prop::Scale) && t.has(Prop::ScaleY) && t.has(Prop::ScaleZ) && t.has(Prop::Orient) && t.has(Prop::OrientZ));
+        assert!(!t.has(Prop::RotX));
+    }
+
+    #[test]
+    fn editar_la_z_o_la_escala_y_guarda_solo_lo_que_cambia() {
+        // Z de Posición: con clave de Position en el cuadro 5, cambiar solo dz crea clave de Depth y Position no cambia.
+        let mut t = Tracks::default();
+        t.set(Prop::Position, 5, [10.0, 20.0], Interp::Linear);
+        let old = t.eval(5);
+        t.set_changed(5, &XKey { dz: 120.0, ..old }, &old);
+        assert!(t.has_prop_key_at(Prop::Depth, 5));
+        assert_eq!(t.prop_frames(Prop::Position), vec![5]);
+        assert_eq!(t.eval(5).dz, 120.0);
+        assert_eq!((t.eval(5).x, t.eval(5).y), (10.0, 20.0));
+        // Escala Y de una capa con s = 2 editada a 4: se guarda la proporción 2 y la escala X sigue en 2.
+        let mut u = Tracks::default();
+        u.set(Prop::Scale, 0, [2.0, 0.0], Interp::Linear);
+        let old = u.eval(0);
+        let mut new = old;
+        new.sp.ky = 4.0 / old.s;
+        u.set_changed(0, &new, &old);
+        assert_eq!(u.value_at(Prop::ScaleY, 0).0[0], 2.0);
+        assert_eq!(u.eval(0).s, 2.0);
+        assert!(!u.has(Prop::ScaleZ));
+    }
+
+    #[test]
+    fn una_capa_nueva_no_gana_pistas_3d_al_poner_clave_en_todo() {
+        let mut t = Tracks::default();
+        t.set_all(0, &XKey::default());
+        assert!(Prop::SPACE.iter().all(|p| !t.has(*p)));
+        // Si la capa ya inclina o anima una propiedad 3D, «clave en todo» la incluye.
+        let mut k = XKey::default();
+        k.sp.ry = 30.0;
+        t.set_all(2, &k);
+        assert!(t.has_prop_key_at(Prop::RotY, 2) && !t.has(Prop::RotX));
+    }
+
+    #[test]
+    fn las_escalas_y_z_de_un_archivo_roto_quedan_acotadas() {
+        let mut t = Tracks::default();
+        t.set(Prop::ScaleY, 0, [9999.0, 0.0], Interp::Linear);
+        t.set(Prop::RotX, 0, [f32::INFINITY, 0.0], Interp::Linear);
+        t.sanitize();
+        assert_eq!(t.eval(0).sp.ky, 50.0);
+        assert!(!t.has(Prop::RotX));
     }
 }
