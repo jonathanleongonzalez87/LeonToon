@@ -144,13 +144,13 @@ impl Tool {
             Tool::Fill => "Rellena áreas cerradas con el color de la paleta.",
             Tool::Picker => "Toma un color del dibujo.",
             Tool::Hand => "Desplaza la vista. También con el clic central o Espacio + arrastrar.",
-            Tool::RotateView => "Gira la mesa de luz como una hoja real. Pendiente.",
+            Tool::RotateView => "Gira la mesa de luz como una hoja real, sin cambiar el dibujo. Arrastra para girar (Mayús: de 15° en 15°); doble clic la endereza.",
             Tool::Zoom => "Clic: acercar. Clic derecho o Alt + clic: alejar. También con la rueda.",
         }
     }
     /// Herramientas que aún no hacen nada (se ven en la barra para mostrar el plan).
     pub(crate) fn pending(self) -> bool {
-        matches!(self, Tool::Anchor | Tool::Camera | Tool::Text | Tool::RotateView)
+        matches!(self, Tool::Anchor | Tool::Camera | Tool::Text)
     }
     /// Herramientas que solo miran (no cambian la capa).
     pub(crate) fn is_view(self) -> bool {

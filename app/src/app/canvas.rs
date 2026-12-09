@@ -1,5 +1,6 @@
 //! Visor: la cámara sobre fondo oscuro, papel cebolla, guías y dibujo con el ratón.
 
+use super::viewrot::{self, Turn};
 use super::*;
 
 impl LeonApp {
@@ -20,7 +21,9 @@ impl LeonApp {
         }
         let (w, h) = (self.project.width as f32, self.project.height as f32);
         if self.need_fit && rect.width() > 50.0 {
-            self.zoom = ((vrect.width() - 60.0) / w).min((vrect.height() - 90.0) / h).clamp(0.05, 16.0);
+            // Con la vista girada se ajusta el hueco que ocupa la hoja girada.
+            let sheet = Turn { angle: self.view_angle, center: Pos2::ZERO }.bounds(Rect::from_center_size(Pos2::ZERO, Vec2::new(w, h)));
+            self.zoom = ((vrect.width() - 60.0) / sheet.width()).min((vrect.height() - 90.0) / sheet.height()).clamp(0.05, 16.0);
             self.pan = Vec2::ZERO;
             self.need_fit = false;
         }
@@ -64,14 +67,24 @@ impl LeonApp {
             }
         }
 
+        if self.tool == Tool::RotateView && !panning {
+            self.rotate_view_input(&ctx, &resp, vrect.center() + Vec2::new(0.0, 14.0));
+        } else {
+            self.view_drag = None;
+        }
+
         let z = self.zoom;
         let origin = vrect.center() + Vec2::new(0.0, 14.0) + self.pan - Vec2::new(w, h) * z * 0.5;
-        let to_canvas = |p: Pos2| [(p.x - origin.x) / z, (p.y - origin.y) / z];
+        let turn = Turn { angle: self.view_angle, center: origin + Vec2::new(w, h) * z * 0.5 };
+        let to_canvas = |p: Pos2| {
+            let p = turn.undo(p);
+            [(p.x - origin.x) / z, (p.y - origin.y) / z]
+        };
         self.cursor_canvas = resp.hover_pos().map(to_canvas);
 
         let primary = ctx.input(|i| i.pointer.primary_down());
         let (shift, command) = ctx.input(|i| (i.modifiers.shift, i.modifiers.command));
-        if !panning && self.tool != Tool::Zoom && resp.is_pointer_button_down_on() && primary {
+        if !panning && !matches!(self.tool, Tool::Zoom | Tool::RotateView) && resp.is_pointer_button_down_on() && primary {
             if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
                 let cp = to_canvas(p);
                 if self.gesture.is_none() {
@@ -100,21 +113,27 @@ impl LeonApp {
         let glow_c = with_alpha(light_color(self.light_temp), self.light_amt / 100.0 * 0.55);
         let rr = w.max(h) * z * 0.85;
         glow(&painter, cam.center(), rr * 0.1, rr, glow_c);
-        painter.rect_filled(cam.translate(Vec2::new(0.0, 6.0)).expand(5.0), 10.0, Color32::from_black_alpha(110));
-        let scene = ui.painter_at(cam.intersect(rect));
+        // La hoja y lo que va sobre ella: con la vista girada se pinta aparte y se gira al final.
+        let turned = turn.angle != 0.0;
+        let sheet = if turned { viewrot::offscreen(&ctx, turn.visible(rect)) } else { painter.clone() };
+        sheet.rect_filled(cam.translate(Vec2::new(0.0, 6.0)).expand(5.0), 10.0, Color32::from_black_alpha(110));
+        let scene = sheet.with_clip_rect(cam);
         self.paint_scene(&scene, origin, z, self.frame, !self.playing, true);
-        painter.rect_stroke(cam, 0.0, stk(1.0, Color32::from_black_alpha(160)), EStrokeKind::Outside);
+        sheet.rect_stroke(cam, 0.0, stk(1.0, Color32::from_black_alpha(160)), EStrokeKind::Outside);
         if self.pegbar {
             // Barra de registro: tres perforaciones bajo la hoja, como en la mesa de animación.
             for (dx, w2) in [(-0.25, 0.022), (0.0, 0.012), (0.25, 0.022)] {
                 let c = Pos2::new(cam.center().x + cam.width() * dx, cam.max.y - cam.height() * 0.018);
-                painter.rect_filled(Rect::from_center_size(c, Vec2::new(cam.width() * w2, cam.height() * 0.014)), 4.0, Color32::from_rgb(0x26, 0x24, 0x22));
+                sheet.rect_filled(Rect::from_center_size(c, Vec2::new(cam.width() * w2, cam.height() * 0.014)), 4.0, Color32::from_rgb(0x26, 0x24, 0x22));
             }
         }
         self.paint_guides(&scene, cam);
-        self.paint_selection(&painter, origin, z);
-        self.paint_node_overlay(&painter, origin, z);
-        self.paint_pen_overlay(&painter, origin, z);
+        self.paint_selection(&sheet, origin, z);
+        self.paint_node_overlay(&sheet, origin, z);
+        self.paint_pen_overlay(&sheet, origin, z);
+        if turned {
+            viewrot::flush(&ctx, &sheet, turn, &painter);
+        }
 
         // Rótulo (como «Modo edición | Pelota | 1» del prototipo)
         let path = if self.project.in_comp() { format!("{}  |  ", self.project.comp_path().join(" › ")) } else { String::new() };
@@ -125,7 +144,8 @@ impl LeonApp {
             self.frame + 1,
             if self.layer().locked { "  |  bloqueada" } else { "" }
         );
-        painter.text(cam.left_top() + Vec2::new(0.0, -8.0), Align2::LEFT_BOTTOM, hud, FontId::proportional(11.5), MU);
+        // El rótulo queda derecho, encima de lo que ocupa la hoja.
+        painter.text(turn.bounds(cam).left_top() + Vec2::new(0.0, -8.0), Align2::LEFT_BOTTOM, hud, FontId::proportional(11.5), MU);
         if self.playing {
             painter.text(rect.left_bottom() + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, "Reproduciendo…", FontId::proportional(12.0), ACCENT2);
         }
@@ -150,6 +170,8 @@ impl LeonApp {
                     Tool::Shape | Tool::Picker | Tool::Fill | Tool::Pen => egui::CursorIcon::Crosshair,
                     Tool::Select | Tool::RotateObj => egui::CursorIcon::Move,
                     t if t.pending() => egui::CursorIcon::NotAllowed,
+                    Tool::RotateView if resp.dragged() => egui::CursorIcon::Grabbing,
+                    Tool::RotateView => egui::CursorIcon::Grab,
                     Tool::Zoom => egui::CursorIcon::ZoomIn,
                     _ => egui::CursorIcon::Default,
                 });

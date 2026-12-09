@@ -40,6 +40,7 @@ mod smui;
 mod smview;
 mod hud;
 mod view3d;
+mod viewrot;
 mod timebar;
 mod timeline;
 
@@ -381,6 +382,10 @@ pub struct LeonApp {
     zoom: f32,
     pan: Vec2,
     need_fit: bool,
+    /// Giro de la vista en radianes (Rotar vista); no cambia el dibujo ni se guarda.
+    view_angle: f32,
+    /// Arrastre de Rotar vista: ángulo del puntero y de la vista al empezar.
+    view_drag: Option<(f32, f32)>,
     cursor_canvas: Option<[f32; 2]>,
     tb_ppf: Option<f32>,
     tb_start: f32,
@@ -809,6 +814,8 @@ impl LeonApp {
             zoom: 0.5,
             pan: Vec2::ZERO,
             need_fit: true,
+            view_angle: 0.0,
+            view_drag: None,
             cursor_canvas: None,
             tb_ppf: None,
             tb_start: 0.0,
@@ -1250,6 +1257,7 @@ impl LeonApp {
         self.gesture = None;
         self.pre = None;
         self.need_fit = true;
+        self.view_angle = 0.0;
         self.meta_skip = true;
         self.render_opts.a = 1;
         self.render_opts.b = self.project.length;
