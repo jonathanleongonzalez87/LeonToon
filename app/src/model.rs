@@ -582,6 +582,14 @@ impl Panel {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 fn default_plane() -> u8 {
     1
 }
@@ -869,6 +877,11 @@ impl LayerKind {
             LayerKind::TimeCode => [0xfd, 0x67, 0x24, 255],
         }
     }
+    /// Capas de dibujos, con papel cebolla propio.
+    pub fn has_onion(self) -> bool {
+        matches!(self, LayerKind::Vector | LayerKind::Bitmap)
+    }
+
     /// Se crean y se guardan, pero aún no se dibujan ni actúan en la escena (necesitan 3D o texto).
     pub fn pending(self) -> bool {
         matches!(self, LayerKind::Light | LayerKind::Null)
@@ -926,6 +939,9 @@ pub struct Layer {
     /// Tímida: se puede ocultar de las listas con el botón maestro (no afecta al dibujo).
     #[serde(default)]
     pub shy: bool,
+    /// Papel cebolla de esta capa (con el general activo). Solo se guarda cuando se desactiva.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub onion: bool,
     /// Etiqueta de color (índice en LABELS; 0 = sin etiqueta).
     #[serde(default)]
     pub label: u8,
@@ -983,6 +999,7 @@ impl Layer {
             out_f: None,
             solo: false,
             shy: false,
+            onion: true,
             label: 0,
             blend: Blend::Normal,
             uid: 0,
@@ -1449,6 +1466,17 @@ impl Project {
 
     /// Transformación con la que se dibuja la capa li en el cuadro f: la suya compuesta con la de sus madres (con un tope de
     /// profundidad por si un archivo roto trae un ciclo).
+    /// ¿La capa li muestra papel cebolla (con el general activo)? Las capas de dibujos lo deciden cada una; las demás
+    /// siguen como antes: solo mientras son la capa actual.
+    pub fn shows_onion(&self, li: usize, current: usize) -> bool {
+        let l = &self.layers[li];
+        if l.kind.has_onion() {
+            l.onion
+        } else {
+            li == current
+        }
+    }
+
     pub fn effective_at(&self, li: usize, f: u32) -> XKey {
         self.effective_inner(li, f, 0)
     }

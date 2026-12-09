@@ -216,6 +216,7 @@ impl LeonApp {
         let mut vis = None;
         let mut lock = None;
         let mut plane = None;
+        let (mut space, mut onion) = (None, None);
         // Colecciones: acciones del menú de cada capa y de la flecha de plegar.
         enum LAct {
             Group(usize),
@@ -271,8 +272,16 @@ impl LeonApp {
                 if l.label != 0 {
                     p.rect_filled(Rect::from_min_size(r.min + Vec2::new(0.0, 2.0), Vec2::new(3.0, r.height() - 4.0)), 1.0, c32(LABELS[(l.label as usize).min(LABELS.len() - 1)]));
                 }
+                // De derecha a izquierda: candado, papel cebolla, ojo, 3D, etiqueta de plano, KF y la «S» de solo.
+                let button = |dx: f32| Rect::from_center_size(Pos2::new(r.max.x - dx, r.center().y), Vec2::splat(20.0));
+                let (lk, oni, eye, cube) = (button(14.0), button(35.0), button(56.0), button(77.0));
+                let chip = Rect::from_center_size(Pos2::new(r.max.x - 104.0, r.center().y), Vec2::new(28.0, 14.0));
+                let kf = Rect::from_center_size(Pos2::new(r.max.x - 132.0, r.center().y), Vec2::new(22.0, 14.0));
+                let solo_x = r.max.x - 150.0;
+                let has_space = l.kind != LayerKind::Camera && !is_col;
+                let has_onion = l.kind.has_onion();
                 if l.solo {
-                    p.text(r.left_center() + Vec2::new(r.width() - 126.0, 0.0), Align2::CENTER_CENTER, "S", semi(9.5), KEY_GOLD);
+                    p.text(Pos2::new(solo_x, r.center().y), Align2::CENTER_CENTER, "S", semi(9.5), KEY_GOLD);
                 }
                 if is_col {
                     // Flecha para plegar y desplegar la colección.
@@ -285,15 +294,28 @@ impl LeonApp {
                 } else {
                     p.text(r.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, l.kind.badge(), FontId::proportional(10.0), kt);
                 }
-                p.text(r.left_center() + Vec2::new(26.0, 0.0), Align2::LEFT_CENTER, &l.name, FontId::proportional(12.5), if l.visible { TX } else { INK3 });
+                // El nombre se corta con «…» antes de llegar a lo que tenga la fila a la derecha.
+                let name_end = if l.solo {
+                    solo_x - 7.0
+                } else if !l.tracks.is_empty() {
+                    kf.min.x - 4.0
+                } else if has_space {
+                    chip.min.x - 4.0
+                } else {
+                    eye.min.x - 4.0
+                };
+                let col = if l.visible { TX } else { INK3 };
+                let mut job = egui::text::LayoutJob::simple_singleline(l.name.clone(), FontId::proportional(12.5), col);
+                job.wrap = egui::text::TextWrapping::truncate_at_width((name_end - r.min.x - 26.0).max(8.0));
+                let name = p.layout_job(job);
+                let cut = name.elided;
+                p.galley(Pos2::new(r.min.x + 26.0, r.center().y - name.size().y * 0.5), name, col);
                 if !l.tracks.is_empty() {
-                    let br = Rect::from_center_size(Pos2::new(r.max.x - 66.0, r.center().y), Vec2::new(22.0, 14.0));
-                    p.rect_filled(br, 3.0, BG4);
-                    p.text(br.center(), Align2::CENTER_CENTER, "KF", FontId::proportional(9.0), KEY_GOLD);
+                    p.rect_filled(kf, 3.0, BG4);
+                    p.text(kf.center(), Align2::CENTER_CENTER, "KF", FontId::proportional(9.0), KEY_GOLD);
                 }
                 // Etiqueta de plano: 2D, BG, MG o FG (clic: activa el 3D o cambia de plano).
-                let chip = Rect::from_center_size(Pos2::new(r.max.x - 100.0, r.center().y), Vec2::new(28.0, 14.0));
-                if l.kind != LayerKind::Camera && !is_col {
+                if has_space {
                     let (txt, col) = if l.is3d {
                         (crate::model::plane_name(l.plane), match l.plane { 0 => Color32::from_rgb(0x8f, 0xb3, 0xcf), 2 => Color32::from_rgb(0xa8, 0xcf, 0x8f), _ => Color32::from_rgb(0xf0, 0xb0, 0x80) })
                     } else {
@@ -302,16 +324,45 @@ impl LeonApp {
                     p.rect_filled(chip, 3.0, BG4);
                     p.text(chip.center(), Align2::CENTER_CENTER, txt, semi(9.0), col);
                 }
-                let eye = Rect::from_center_size(Pos2::new(r.max.x - 38.0, r.center().y), Vec2::splat(20.0));
-                let lk = Rect::from_center_size(Pos2::new(r.max.x - 14.0, r.center().y), Vec2::splat(20.0));
-                draw_eye(p, eye, l.visible, false);
-                draw_lock(p, lk, l.locked, false);
+                let pointer = resp.hover_pos();
+                let over = |b: Rect| pointer.map_or(false, |at| b.contains(at));
+                draw_eye(p, eye, l.visible, over(eye));
+                draw_lock(p, lk, l.locked, over(lk));
+                if has_space {
+                    draw_cube_toggle(p, cube, l.is3d, over(cube));
+                }
+                if has_onion {
+                    draw_onion_toggle(p, oni, l.onion, over(oni));
+                }
+                let tip = if has_space && over(cube) {
+                    Some(if l.is3d { "Capa 3D: clic para volver a 2D" } else { "Capa 2D: clic para pasarla a 3D en su plano" }.to_string())
+                } else if has_onion && over(oni) {
+                    let state = if l.onion { "activado" } else { "desactivado" };
+                    let general = if self.onion { "" } else { " El papel cebolla general está apagado (tecla O)." };
+                    Some(format!("Papel cebolla de esta capa: {state}.{general}"))
+                } else if over(eye) {
+                    Some("Mostrar u ocultar la capa".to_string())
+                } else if over(lk) {
+                    Some("Bloquear o desbloquear la capa".to_string())
+                } else if cut {
+                    Some(l.name.clone())
+                } else {
+                    None
+                };
+                let resp = match tip {
+                    Some(t) => resp.on_hover_text_at_pointer(t),
+                    None => resp,
+                };
                 if resp.clicked() {
                     let at = resp.interact_pointer_pos().unwrap_or_default();
                     if eye.contains(at) {
                         vis = Some(i);
-                    } else if chip.contains(at) && l.kind != LayerKind::Camera && !is_col {
+                    } else if chip.contains(at) && has_space {
                         plane = Some(i);
+                    } else if cube.contains(at) && has_space {
+                        space = Some(i);
+                    } else if oni.contains(at) && has_onion {
+                        onion = Some(i);
                     } else if lk.contains(at) {
                         lock = Some(i);
                     } else if is_col && at.x < r.min.x + 24.0 {
@@ -411,6 +462,16 @@ impl LeonApp {
         }
         if let Some(i) = plane {
             self.cycle_plane(i);
+        }
+        if let Some(i) = space {
+            if self.project.layers[i].locked {
+                self.say("La capa está bloqueada: desbloquéala con el candado");
+            } else {
+                self.toggle_3d(i);
+            }
+        }
+        if let Some(i) = onion {
+            self.project.layers[i].onion = !self.project.layers[i].onion;
         }
         if let Some(i) = lock {
             self.project.layers[i].locked = !self.project.layers[i].locked;

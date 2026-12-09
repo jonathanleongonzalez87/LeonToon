@@ -525,6 +525,40 @@ fn solid_color_layers_are_exported_like_in_the_viewer() {
     assert_eq!(px(&pm, 100.0, 100.0, 0.1), [10, 200, 10, 255]);
 }
 
+/// El papel cebolla de cada capa (Issue #10) viene activado, solo se guarda cuando se desactiva y los proyectos
+/// anteriores se abren con él activado.
+#[test]
+fn per_layer_onion_skin_is_saved_only_when_turned_off_and_old_projects_open_with_it_on() {
+    for old in [V010_DEMO, V010_COMPLETO] {
+        let p: Project = serde_json::from_slice(old).unwrap();
+        assert!(p.layers.iter().all(|l| l.onion));
+    }
+    let mut p = Project::demo();
+    assert!(p.layers.iter().all(|l| l.onion));
+    assert!(!serde_json::to_string(&p).unwrap().contains("\"onion\""), "activado no ocupa nada en el archivo");
+    p.layers[1].onion = false;
+    let text = serde_json::to_string(&p).unwrap();
+    assert_eq!(text.matches("\"onion\":false").count(), 1);
+    let back: Project = serde_json::from_str(&text).unwrap();
+    assert!(back.layers[0].onion && !back.layers[1].onion);
+}
+
+/// Varias capas de dibujos pueden mostrar papel cebolla a la vez; las demás siguen como antes (solo la actual).
+#[test]
+fn onion_skin_shows_on_every_drawing_layer_that_has_it_on() {
+    let mut p = Project::demo();
+    p.layers.clear();
+    for kind in [LayerKind::Vector, LayerKind::Bitmap, LayerKind::StopMotion] {
+        let mut l = Layer::new("Capa");
+        l.kind = kind;
+        p.layers.push(l);
+    }
+    assert!(p.shows_onion(0, 0) && p.shows_onion(1, 0), "las de dibujos, aunque no sean la actual");
+    assert!(!p.shows_onion(2, 0) && p.shows_onion(2, 2), "Stop Motion, solo si es la actual");
+    p.layers[0].onion = false;
+    assert!(!p.shows_onion(0, 0), "apagado, ni siquiera en la actual");
+}
+
 // ---------- Stop Motion (Issue #59) ----------
 
 #[test]

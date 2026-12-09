@@ -222,7 +222,7 @@ impl LeonApp {
                 Pos2::new(origin.x + q[0] * z, origin.y + q[1] * z)
             };
             let zs = z * t.s.abs();
-            if live && self.onion && li == self.cl && !blended {
+            if live && self.onion && self.project.shows_onion(li, self.cl) && !blended {
                 let cur = layer.key_at_or_before(f);
                 let mut shown: Vec<u32> = cur.into_iter().collect();
                 for (dir, n, tint) in [(-1i64, self.onion_before, ONION_BEFORE), (1, self.onion_after, ONION_AFTER)] {

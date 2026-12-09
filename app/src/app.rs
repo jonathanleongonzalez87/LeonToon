@@ -182,7 +182,7 @@ struct Meta {
     size: (u32, u32, u32, u32),
     bg: Rgba,
     palettes: Vec<crate::model::NamedPalette>,
-    layers: Vec<(String, bool, bool, f32, crate::tracks::Tracks, (u32, Option<u32>, bool, bool, u8, crate::model::Blend))>,
+    layers: Vec<(String, bool, bool, f32, crate::tracks::Tracks, (u32, Option<u32>, bool, bool, u8, crate::model::Blend, bool))>,
     sb: Vec<[String; 6]>,
     durs: Vec<u32>,
     range: Option<(u32, u32)>,
@@ -193,7 +193,7 @@ fn meta_of(p: &Project) -> Meta {
         size: (p.width, p.height, p.fps, p.length),
         bg: p.background,
         palettes: p.palettes.clone(),
-        layers: p.layers.iter().map(|l| (l.name.clone(), l.visible, l.locked, l.opacity, l.tracks.clone(), (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend))).collect(),
+        layers: p.layers.iter().map(|l| (l.name.clone(), l.visible, l.locked, l.opacity, l.tracks.clone(), (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion))).collect(),
         sb: p
             .storyboard
             .iter()
@@ -215,7 +215,7 @@ fn apply_meta(p: &mut Project, m: &Meta) {
         l.locked = *lk;
         l.opacity = *o;
         l.tracks = x.clone();
-        (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend) = *bar;
+        (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion) = *bar;
     }
     for ((s, t), d) in p.storyboard.iter_mut().zip(&m.sb).zip(&m.durs) {
         [s.title, s.action, s.dialogue, s.camera, s.trans, s.notes] = t.clone();
@@ -1406,6 +1406,17 @@ impl LeonApp {
 
 #[cfg(test)]
 mod tests {
+    /// Cambiar el papel cebolla de una capa cuenta como un ajuste que Deshacer puede devolver.
+    #[test]
+    fn the_layer_onion_switch_is_part_of_what_undo_restores() {
+        let mut p = crate::model::Project::demo();
+        let before = super::meta_of(&p);
+        p.layers[0].onion = false;
+        assert!(super::meta_of(&p) != before);
+        super::apply_meta(&mut p, &before);
+        assert!(p.layers[0].onion);
+    }
+
     /// El motor de dibujo lo decide la capa activa: el lápiz y la pluma vectoriales no se mezclan con las capas de
     /// mapa de bits, y el Pincel de píxeles no se usa como motor vectorial.
     #[test]
