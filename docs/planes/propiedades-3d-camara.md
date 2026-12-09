@@ -201,3 +201,8 @@ Cambios respecto al plan, decididos al implementar:
 - Dibujar el plano a `scale * clamp(k_centro, 1, 2)` antes de alabear, para que no se vea borroso lo ampliado por perspectiva.
 - Mostrar las propiedades nuevas en el panel N, y asas del visor para Orientación/Rotación X/Y.
 - Interpolación de rotaciones por cuaterniones (hoy lineal por ángulo, como las demás propiedades).
+
+## Notas de implementación (Fase 3, hecha)
+- **Signo de la cámara**: en un nodo, `RotY` y la Orientación Y de la cámara se aplican con el signo contrario al de una capa (la cámara gira hacia el lado positivo y lo que ve se corre a la izquierda, como pide el criterio); `RotX` positivo mira hacia abajo. `Rig` (`space3d.rs`) es la única fuente: la usan `homography_of`, `effective_at` (camino afín: `pos` y `roll`), la vista de cámara y el dibujo de la cámara en la vista 3D orbital.
+- Dos nodos: ignora Orientación y Rotación X/Y (sus claves se conservan, «U» las muestra); `I` sobre la cámara cae a un nodo. El marco de «encuadre en el plano medio» de la vista orbital sigue siendo el de siempre (no se inclina con la cámara).
+- La ficha de la capa (panel) y la fila `Transformar` del montaje tienen el combo; el panel no es solo lectura como decía el plan.

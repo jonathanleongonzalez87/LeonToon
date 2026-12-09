@@ -932,6 +932,30 @@ impl LayerKind {
     }
 }
 
+/// Tipo de cámara (solo cuenta en las capas Cámara): de un nodo se orienta con Orientación y Rotaciones X/Y/Z; de dos nodos mira a un
+/// punto de interés (y solo conserva la Rotación Z como alabeo).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum CameraKind {
+    #[default]
+    OneNode,
+    TwoNode,
+}
+
+impl CameraKind {
+    pub const ALL: [CameraKind; 2] = [CameraKind::OneNode, CameraKind::TwoNode];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CameraKind::OneNode => "Un nodo",
+            CameraKind::TwoNode => "Dos nodos",
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == CameraKind::OneNode
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Layer {
     pub name: String,
@@ -950,6 +974,9 @@ pub struct Layer {
     pub plane: u8,
     #[serde(default)]
     pub depth: f32,
+    /// Tipo de cámara (solo las capas Cámara); los proyectos anteriores abren como de un nodo.
+    #[serde(default, skip_serializing_if = "CameraKind::is_default")]
+    pub cam: CameraKind,
     /// Fotogramas clave: cada dibujo se mantiene hasta la siguiente clave.
     /// Los dibujos se comparten (Arc) para que deshacer no copie todo el proyecto.
     pub keys: BTreeMap<u32, Arc<Drawing>>,
@@ -1032,6 +1059,7 @@ impl Layer {
             is3d: false,
             plane: 1,
             depth: 0.0,
+            cam: CameraKind::OneNode,
             keys: BTreeMap::new(),
             tracks: Tracks::default(),
             legacy_xform: BTreeMap::new(),
@@ -1561,13 +1589,13 @@ impl Project {
         }
         // La cámara (su posición X/Y y su giro) mueve y gira lo que ve; la perspectiva lo achica o agranda según la distancia.
         let k = self.perspective_at(li, f);
-        let cam = self.layers.iter().find(|c| c.kind == LayerKind::Camera && c.visible).map(|c| c.transform_at(f)).unwrap_or_default();
-        if k == 1.0 && cam.x == 0.0 && cam.y == 0.0 && cam.r == 0.0 {
+        let rig = self.camera_rig(f);
+        if k == 1.0 && rig.pos[0] == 0.0 && rig.pos[1] == 0.0 && rig.roll == 0.0 {
             return t;
         }
-        let (sn, cs) = (-cam.r).to_radians().sin_cos();
-        let (px, py) = (-cam.x * k, -cam.y * k);
-        let view = XKey { s: k, r: -cam.r, x: px * cs - py * sn, y: px * sn + py * cs, ..XKey::default() };
+        let (sn, cs) = (-rig.roll).to_radians().sin_cos();
+        let (px, py) = (-rig.pos[0] * k, -rig.pos[1] * k);
+        let view = XKey { s: k, r: -rig.roll, x: px * cs - py * sn, y: px * sn + py * cs, ..XKey::default() };
         let (w, h) = (self.width as f32, self.height as f32);
         t.compose(&view, w, h)
     }

@@ -289,8 +289,9 @@ impl LeonApp {
             }
             let alpha = layer.opacity * t.o * op;
             if layer.kind == LayerKind::Solid && !blended {
-                let cam = Rect::from_min_size(origin, Vec2::new(w, h) * z);
-                painter.rect_filled(cam, 0.0, with_alpha(c32(layer.solid), alpha));
+                // Un rectángulo del tamaño del lienzo que sigue la transformación de la capa.
+                let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|q| map(q)).to_vec();
+                painter.add(Shape::convex_polygon(corners, with_alpha(c32(layer.solid), alpha), EStroke::NONE));
             }
             if layer.kind == LayerKind::TimeCode && !blended {
                 self.paint_timecode(painter, layer, f, &map, alpha);
