@@ -320,7 +320,10 @@ impl LeonApp {
             };
             ui.label(RichText::new(label).size(11.5).color(if modified { ACCENT2 } else { MU }));
 
+            ui.add(egui::TextEdit::singleline(&mut self.brush_search).hint_text("Buscar pincel").desired_width(ui.available_width()));
             let all: Vec<BrushPreset> = presets::builtin().into_iter().chain(self.project.brush_presets.iter().cloned()).collect();
+            let q = self.brush_search.trim().to_lowercase();
+            let shown: Vec<&BrushPreset> = all.iter().filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.category.to_lowercase().contains(&q)).collect();
             let mut apply: Option<BrushPreset> = None;
             let scroll_to = cur != self.preset_ui.seen;
             self.preset_ui.seen = cur.clone();
@@ -328,17 +331,23 @@ impl LeonApp {
             self.brush_thumbs.retain(|k| keys.contains(k));
             let mut budget = Budget::default();
             egui::ScrollArea::vertical().id_salt("preset_list").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
+                if shown.is_empty() {
+                    muted(ui, "Ningún pincel coincide con la búsqueda.");
+                }
                 for cat in presets::categories(&self.project.brush_presets) {
+                    if !shown.iter().any(|p| p.category.eq_ignore_ascii_case(&cat)) {
+                        continue;
+                    }
                     ui.label(RichText::new(&cat).size(11.0).color(INK3));
-                    for p in all.iter().filter(|p| p.category.eq_ignore_ascii_case(&cat)) {
+                    for p in shown.iter().filter(|p| p.category.eq_ignore_ascii_case(&cat)) {
                         let on = cur.as_ref() == Some(&p.key());
                         let tip = if p.builtin { "Pincel incluido: no se puede modificar, pero sí duplicar" } else { "Pincel guardado" };
-                        let r = self.preset_row(ui, p, on, &mut budget).on_hover_text(format!("{}\n{tip}", p.name));
+                        let r = self.preset_row(ui, p, on, &mut budget).on_hover_text(tip);
                         if on && scroll_to {
                             r.scroll_to_me(Some(egui::Align::Center));
                         }
                         if r.clicked() {
-                            apply = Some(p.clone());
+                            apply = Some((*p).clone());
                         }
                     }
                 }
