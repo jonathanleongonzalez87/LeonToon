@@ -48,6 +48,13 @@ impl LeonApp {
             if ui.add(egui::Button::new(RichText::new("Ajustar").size(12.0).color(MU)).frame(false)).clicked() {
                 self.need_fit = true;
             }
+            if self.view_angle != 0.0 && !self.view3d {
+                let label = format!("{:.0}° · Enderezar", self.view_angle.to_degrees());
+                let b = egui::Button::new(RichText::new(label).size(12.0).color(ACCENT2)).frame(false);
+                if ui.add(b).on_hover_text("La vista está girada; el dibujo no cambia. Clic para volver a 0°").clicked() {
+                    self.set_view_angle(0.0);
+                }
+            }
         });
         pill_frame().show(&mut cl, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
