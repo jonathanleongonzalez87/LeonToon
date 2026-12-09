@@ -26,6 +26,9 @@ pub use write::export_v2;
 const MAX_TIP_SIDE: u32 = 2048;
 /// Máximo de pinceles que se importan de un archivo.
 const MAX_PRESETS: usize = 5000;
+/// Tamaño máximo con el que se importa un pincel. Photoshop guarda los pinceles de forma con el tamaño de su imagen (cientos de píxeles),
+/// que en LeonToon sería enorme al elegirlos: se reduce a este y el tamaño se ajusta en el panel.
+pub const IMPORT_MAX_SIZE: f32 = 100.0;
 /// Tope de bytes que se leen de una sección (contra archivos que mienten sobre su largo).
 const MAX_SECTION: u64 = 512 * 1024 * 1024;
 
@@ -585,6 +588,13 @@ fn build_v6(s: Sections) -> AbrFile {
     }
     if s.other.iter().any(|o| o == "phry") {
         warnings.push("La organización en carpetas del archivo no se importa".into());
+    }
+    let big = brushes.iter().filter(|b| b.setup.size > IMPORT_MAX_SIZE).count();
+    if big > 0 {
+        for b in brushes.iter_mut().filter(|b| b.setup.size > IMPORT_MAX_SIZE) {
+            b.setup.size = IMPORT_MAX_SIZE;
+        }
+        warnings.push(format!("{big} pincel{} traían un tamaño mayor de {IMPORT_MAX_SIZE:.0} px: se importan a {IMPORT_MAX_SIZE:.0} px (el tamaño se ajusta en el panel)", if big == 1 { "" } else { "es" }));
     }
     AbrFile { version: (s.version, s.minor), brushes, warnings, tips_found }
 }
