@@ -154,6 +154,8 @@ enum Gesture {
     /// Girar lo elegido alrededor de su centro.
     SelRotate { center: [f32; 2], last: f32 },
     Animate { start: [f32; 2], base: XKey, mode: u8 },
+    /// Mover el punto de anclaje: dónde empezó el arrastre, dónde estaba el punto y las pistas de partida.
+    Anchor { start: [f32; 2], pivot: [f32; 2], base: crate::tracks::Tracks },
     Pick,
     /// Pluma: arrastre tras el clic que puso el nodo idx.
     PenNode { idx: usize },

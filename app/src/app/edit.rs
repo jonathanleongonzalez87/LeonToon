@@ -550,6 +550,13 @@ impl LeonApp {
             self.say("La capa está oculta: muéstrala con el ojo del Xsheet");
             return;
         }
+        if self.tool == Tool::Anchor {
+            self.pre = Some(self.project.clone());
+            self.changed = false;
+            let pivot = self.project.pivot_at(self.cl, self.frame);
+            self.gesture = Some(Gesture::Anchor { start: scene, pivot, base: self.project.layers[self.cl].tracks.clone() });
+            return;
+        }
         if (self.obj_mode && self.tool == Tool::Select) || self.tool == Tool::RotateObj {
             self.pre = Some(self.project.clone());
             self.changed = false;
@@ -799,7 +806,8 @@ impl LeonApp {
                 let mut t = base;
                 match mode {
                     1 => {
-                        let c = [self.project.width as f32 / 2.0 + base.x, self.project.height as f32 / 2.0 + base.y];
+                        // Girar no mueve el punto de anclaje: es el centro del ángulo.
+                        let c = self.project.pivot_at(self.cl, self.frame);
                         let a0 = (start[1] - c[1]).atan2(start[0] - c[0]);
                         let a1 = (scene[1] - c[1]).atan2(scene[0] - c[0]);
                         t.r = base.r + (a1 - a0).to_degrees();
@@ -815,6 +823,16 @@ impl LeonApp {
                     self.changed = true;
                 }
                 self.gesture = Some(Gesture::Animate { start, base, mode });
+            }
+            Some(Gesture::Anchor { start, pivot, base }) => {
+                // Siempre desde las pistas de partida: así no se acumulan redondeos y volver al inicio no cambia nada.
+                self.project.layers[self.cl].tracks = base.clone();
+                let to = [pivot[0] + scene[0] - start[0], pivot[1] + scene[1] - start[1]];
+                if scene != start {
+                    self.project.move_pivot(self.cl, self.frame, to);
+                }
+                self.changed = self.project.layers[self.cl].tracks != base;
+                self.gesture = Some(Gesture::Anchor { start, pivot, base });
             }
             Some(Gesture::Pick) => {
                 self.pick(scene);
