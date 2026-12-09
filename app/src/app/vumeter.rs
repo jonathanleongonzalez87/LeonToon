@@ -49,7 +49,7 @@ fn at(pivot: Pos2, r: f32, a: f32) -> Pos2 {
     Pos2::new(pivot.x + a.sin() * r, pivot.y - a.cos() * r)
 }
 
-/// Un medidor (la aguja marca la salida exacta, el mismo pico que el texto de abajo): cara oscura con la luz cálida de un foco que cae desde arriba, escala en dBFS (de −21 a +3, con las zonas de −3 a 0 en
+/// Un medidor (la aguja marca el volumen RMS de la mezcla, el mismo que el número grande de abajo): cara oscura con la luz cálida de un foco que cae desde arriba, escala en dBFS (de −21 a +3, con las zonas de −3 a 0 en
 /// ámbar y de 0 a +3 en rojo), una escala en porcentaje debajo y el piloto de recorte, que se enciende según la intensidad.
 fn paint_face(p: &egui::Painter, f: Rect, m: &crate::audio::Meter, ch: usize) {
     let h = f.height();
@@ -156,11 +156,11 @@ impl LeonApp {
                 Lamp::Red => Color32::from_rgb(0xe8, 0x4a, 0x3c),
                 _ => Color32::from_rgb(0xc8, 0xc0, 0xb0),
             };
-            p.text(Pos2::new(f.center().x, f.max.y + 9.0), Align2::CENTER_CENTER, format!("{} · {:.0} %", dbfs(m.level[ch]), m.percent(ch)), FontId::proportional(10.5), col);
+            p.text(Pos2::new(f.center().x, f.max.y + 9.0), Align2::CENTER_CENTER, format!("{} · {:.0} %", dbfs(m.rms(ch)), m.percent(ch)), FontId::proportional(10.5), col);
             let maxcol = if m.maxp[ch] > 1.0 { Color32::from_rgb(0xe8, 0x4a, 0x3c) } else { Color32::from_rgb(0x8a, 0x84, 0x78) };
-            p.text(Pos2::new(f.center().x, f.max.y + 23.0), Align2::CENTER_CENTER, format!("máx {}", dbfs(m.maxp[ch])), FontId::proportional(9.5), maxcol);
+            p.text(Pos2::new(f.center().x, f.max.y + 23.0), Align2::CENTER_CENTER, format!("pico {} · máx {}", dbfs_short(m.level[ch]), dbfs_short(m.maxp[ch])), FontId::proportional(9.5), maxcol);
         }
-        if resp.on_hover_text(format!("Mide la mezcla final que suena (dBFS). Máximo: L {} · R {}. Clic: borrar el máximo", dbfs(m.maxp[0]), dbfs(m.maxp[1]))).clicked() {
+        if resp.on_hover_text(format!("Mide la mezcla final que suena: la aguja y el número grande son el volumen (RMS, dBFS); «pico» es el nivel instantáneo. Máximo: L {} · R {}. Clic: borrar el máximo", dbfs(m.maxp[0]), dbfs(m.maxp[1]))).clicked() {
             self.audio.meter.clear_clip();
         }
     }
@@ -200,5 +200,13 @@ mod tests {
                 });
             });
         }
+    }
+}
+
+fn dbfs_short(lin: f32) -> String {
+    if lin <= 1e-5 {
+        "−∞".into()
+    } else {
+        format!("{:+.1}", 20.0 * lin.log10()).replace('-', "−")
     }
 }
