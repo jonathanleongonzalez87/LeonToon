@@ -958,6 +958,28 @@ impl LeonApp {
                 panel_header(ui, "Capa 3D");
                 row(ui, "Modo", if l.is3d { format!("3D, plano {}", crate::model::plane_name(l.plane)) } else { "2D".into() });
                 row(ui, "Distancia Y", if l.is3d || l.kind == LayerKind::Camera { format!("{:.0}", l.depth) } else { "—".into() });
+                if l.kind == LayerKind::Camera {
+                    let (cl, cur, locked) = (self.cl, l.cam, l.locked);
+                    let mut pick = None;
+                    ui.horizontal(|ui| {
+                        ui.label("Tipo de cámara");
+                        ui.add_enabled_ui(!locked, |ui| {
+                            egui::ComboBox::from_id_salt("panel_camkind").selected_text(cur.label()).show_ui(ui, |ui| {
+                                for k in crate::model::CameraKind::ALL {
+                                    if ui.selectable_label(cur == k, k.label()).clicked() && cur != k {
+                                        pick = Some(k);
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text("Un nodo: Orientación y Rotación X/Y/Z. Dos nodos: mira a un Punto de interés animable. Al cambiar no se pierde nada.");
+                        });
+                    });
+                    if let Some(k) = pick {
+                        self.checkpoint();
+                        self.project.layers[cl].cam = k;
+                    }
+                }
             }
             1 => {
                 // Los parámetros de la herramienta elegida se configuran aquí. Los controles dependen de la capa activa y no

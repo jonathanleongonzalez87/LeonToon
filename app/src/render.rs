@@ -814,4 +814,36 @@ mod tests {
             println!("  solo warp_over: {:.1} ms", t0.elapsed().as_secs_f32() * 1000.0 / n as f32);
         }
     }
+
+    #[test]
+    fn la_camara_de_un_nodo_con_roty_cambia_la_exportacion_y_la_de_dos_nodos_mira_al_interes() {
+        let mut base = solid_scene(true, 400, 200);
+        base.layers[0].depth = 0.0;
+        let mut cam = Layer::new("cam");
+        cam.kind = LayerKind::Camera;
+        cam.is3d = true;
+        cam.depth = -crate::model::CAM_DIST;
+        base.layers.push(cam);
+        let recto = render_frame(&base, 0, 1.0).unwrap();
+        assert_eq!(red_width(&recto, 100), 400);
+        // Un nodo: RotY = 5° de la cámara corre y deforma la capa; las 3D pasan por el alabeo.
+        let mut a = base.clone();
+        a.layers[1].tracks.set(Prop::RotY, 0, [5.0, 0.0], Interp::Linear);
+        let pa = render_frame(&a, 0, 1.0).unwrap();
+        assert_ne!(pa.data(), recto.data());
+        assert!(px(&pa, 399, 100)[1] > 200, "el borde derecho queda libre al correrse a la izquierda");
+        assert!(px(&pa, 50, 100)[1] < 10 && px(&pa, 50, 100)[0] > 150);
+        // Dos nodos: con el interés por defecto es igual a un nodo sin giro; mirando a la derecha corre lo que se ve a la izquierda.
+        let mut b = base.clone();
+        b.layers[1].cam = crate::model::CameraKind::TwoNode;
+        assert_eq!(render_frame(&b, 0, 1.0).unwrap().data(), recto.data(), "interés por defecto: igual que un nodo sin giro");
+        b.layers[1].tracks.set(Prop::Interest, 0, [300.0, 0.0], Interp::Linear);
+        let pb = render_frame(&b, 0, 1.0).unwrap();
+        assert_ne!(pb.data(), recto.data());
+        assert!(px(&pb, 399, 100)[1] > 200);
+        // Una capa 2D sigue fija a la cámara.
+        let mut c = a.clone();
+        c.layers[0].is3d = false;
+        assert_eq!(render_frame(&c, 0, 1.0).unwrap().data(), recto.data());
+    }
 }
