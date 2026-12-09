@@ -622,22 +622,14 @@ impl LeonApp {
 
     /// Lee la presión del lápiz de los eventos táctiles (egui no da inclinación). Sin lápiz, 1.
     pub(super) fn read_pen(&mut self, ctx: &egui::Context) {
-        let mut pressure = self.pen_pressure;
-        ctx.input(|i| {
-            for e in &i.events {
-                if let egui::Event::Touch { phase, force, .. } = e {
-                    match phase {
-                        egui::TouchPhase::Start | egui::TouchPhase::Move => {
-                            if let Some(f) = force {
-                                pressure = f.clamp(0.0, 1.0);
-                            }
-                        }
-                        _ => pressure = 1.0,
-                    }
-                }
-            }
-        });
-        self.pen_pressure = pressure;
+        let touches: Vec<(egui::TouchPhase, Option<f32>)> = ctx.input(|i| i.events.iter().filter_map(|e| if let egui::Event::Touch { phase, force, .. } = e { Some((*phase, *force)) } else { None }).collect());
+        (self.pen_pressure, self.pen_last) = track_pen(self.pen_pressure, self.pen_last, &touches);
+    }
+
+    /// La presión del último punto de un trazo (el del cierre): la que tenía el lápiz justo antes de levantarse. Al levantarlo
+    /// el evento táctil de fin pone `pen_pressure` en 1, y con ese valor el último punto dejaba un punto grande al final.
+    pub(super) fn release_pen(&self) -> crate::brush::Pen {
+        crate::brush::Pen { pressure: if self.pressure { self.pen_last } else { 1.0 }, tilt: 1.0 }
     }
 
     /// Entrada del lápiz para el motor de pinceles (con el interruptor «Presión»).
@@ -848,7 +840,7 @@ impl LeonApp {
         match self.gesture.take() {
             Some(Gesture::Paint { mut stroke, last_raw, .. }) if self.brush_live.is_some() => {
                 // Capa de mapa de bits con el motor de pinceles.
-                let pen = self.cur_pen();
+                let pen = self.release_pen();
                 if let Some(mut ls) = self.brush_live.take() {
                     if stroke.points.len() > 1 {
                         ls.push_with(last_raw, pen);
@@ -863,7 +855,7 @@ impl LeonApp {
                 if last != last_raw && stroke.points.len() > 1 {
                     stroke.points.push(last_raw);
                     if stroke.style.is_some() {
-                        stroke.pressure.push(self.cur_pen().pressure);
+                        stroke.pressure.push(self.release_pen().pressure);
                     }
                 }
                 stroke.simplify_in_place(0.2 / self.zoom.max(0.05));
@@ -1203,4 +1195,56 @@ fn image_hash(bytes: &[u8]) -> u64 {
 pub(super) fn clip_image_hash() -> Option<u64> {
     let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
     Some(image_hash(&img.bytes))
+}
+
+/// Sigue la presión del lápiz con los eventos táctiles de un fotograma: devuelve (presión actual, presión justo antes de levantar).
+/// Sin lápiz (ratón) ambas valen 1. Al levantar, la actual vuelve a 1 pero la otra conserva la última presión leída.
+fn track_pen(mut pressure: f32, mut last: f32, touches: &[(egui::TouchPhase, Option<f32>)]) -> (f32, f32) {
+    let (mut ended, mut seen) = (false, None);
+    for (phase, force) in touches {
+        match phase {
+            egui::TouchPhase::Start | egui::TouchPhase::Move => {
+                if let Some(f) = force {
+                    pressure = f.clamp(0.0, 1.0);
+                    seen = Some(pressure);
+                }
+            }
+            _ => {
+                ended = true;
+                pressure = 1.0;
+            }
+        }
+    }
+    if ended {
+        if let Some(f) = seen {
+            last = f;
+        }
+    } else {
+        last = pressure;
+    }
+    (pressure, last)
+}
+
+#[cfg(test)]
+mod pen_tests {
+    use super::track_pen;
+    use eframe::egui::TouchPhase::{End, Move, Start};
+
+    #[test]
+    fn al_levantar_el_lapiz_el_ultimo_punto_conserva_la_presion_que_tenia() {
+        let (mut p, mut l) = (1.0, 1.0);
+        (p, l) = track_pen(p, l, &[(Start, Some(0.3))]);
+        assert_eq!((p, l), (0.3, 0.3));
+        (p, l) = track_pen(p, l, &[(Move, Some(0.12))]);
+        // El fotograma de la liberación trae el fin táctil: la presión actual vuelve a 1, la del cierre no.
+        (p, l) = track_pen(p, l, &[(End, None)]);
+        assert_eq!(p, 1.0);
+        assert_eq!(l, 0.12, "no se infla a 1 al levantar");
+        // También si el último movimiento y el fin llegan en el mismo fotograma.
+        let (p2, l2) = track_pen(0.5, 0.5, &[(Move, Some(0.2)), (End, None)]);
+        assert_eq!((p2, l2), (1.0, 0.2));
+        // Pasado un fotograma sin eventos (o con ratón), todo vuelve a 1.
+        (p, l) = track_pen(p, l, &[]);
+        assert_eq!((p, l), (1.0, 1.0));
+    }
 }
