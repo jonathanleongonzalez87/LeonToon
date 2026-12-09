@@ -469,17 +469,52 @@ pub struct XKey {
     /// Profundidad animada (eje Z): se suma a la profundidad de la capa 3D. Las capas 2D la ignoran.
     #[serde(default)]
     pub dz: f32,
+    /// Lo que solo tienen las capas 3D y la cámara (anclaje Z, escala Y/Z, orientación, rotaciones X/Y, punto de interés).
+    #[serde(default, skip_serializing_if = "Space3::is_default")]
+    pub sp: Space3,
+}
+
+/// Propiedades 3D de una transformación (ver docs/planes/propiedades-3d-camara.md). Las capas 2D las dejan en su valor por defecto.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Space3 {
+    /// Anclaje Z.
+    pub az: f32,
+    /// Escala Y y Z como proporción de la escala X (1 = uniforme).
+    pub ky: f32,
+    pub kz: f32,
+    /// Rotación X e Y (grados).
+    pub rx: f32,
+    pub ry: f32,
+    /// Orientación X, Y y Z (grados).
+    pub ox: f32,
+    pub oy: f32,
+    pub oz: f32,
+    /// Punto de interés de la cámara de dos nodos.
+    pub poi: [f32; 3],
+}
+
+impl Default for Space3 {
+    fn default() -> Self {
+        Space3 { az: 0.0, ky: 1.0, kz: 1.0, rx: 0.0, ry: 0.0, ox: 0.0, oy: 0.0, oz: 0.0, poi: [0.0; 3] }
+    }
+}
+
+impl Space3 {
+    pub fn is_default(&self) -> bool {
+        *self == Space3::default()
+    }
 }
 
 impl Default for XKey {
     fn default() -> Self {
-        XKey { x: 0.0, y: 0.0, r: 0.0, s: 1.0, o: 1.0, i: Interp::Linear, ax: 0.0, ay: 0.0, dz: 0.0 }
+        XKey { x: 0.0, y: 0.0, r: 0.0, s: 1.0, o: 1.0, i: Interp::Linear, ax: 0.0, ay: 0.0, dz: 0.0, sp: Space3::default() }
     }
 }
 
 impl XKey {
     pub fn is_identity(&self) -> bool {
-        self.x == 0.0 && self.y == 0.0 && self.r == 0.0 && self.s == 1.0 && self.o == 1.0 && self.ax == 0.0 && self.ay == 0.0 && self.dz == 0.0
+        self.x == 0.0 && self.y == 0.0 && self.r == 0.0 && self.s == 1.0 && self.o == 1.0 && self.ax == 0.0 && self.ay == 0.0 && self.dz == 0.0 && self.sp.is_default()
     }
     /// Punto del dibujo → punto de la escena (giro y escala alrededor del punto de anclaje, que por defecto es el centro de la cámara).
     pub fn apply(&self, w: f32, h: f32, p: [f32; 2]) -> [f32; 2] {
@@ -495,8 +530,13 @@ impl XKey {
     /// La transformación de una capa hija dentro de su madre: primero la de la hija y después la de la madre. Es otra
     /// transformación del mismo tipo (con el anclaje en el centro de la cámara), así que todo lo que usa XKey sirve igual.
     pub fn compose(&self, parent: &XKey, w: f32, h: f32) -> XKey {
+        // Con inclinación 3D la capa gira alrededor de su anclaje (no solo en el plano): se conserva el anclaje y se mueve la posición.
+        if !self.sp.is_default() {
+            let c = parent.apply(w, h, [w / 2.0 + self.ax + self.x, h / 2.0 + self.ay + self.y]);
+            return XKey { x: c[0] - w / 2.0 - self.ax, y: c[1] - h / 2.0 - self.ay, r: self.r + parent.r, s: self.s * parent.s, o: self.o, i: self.i, ax: self.ax, ay: self.ay, dz: self.dz + parent.dz, sp: self.sp };
+        }
         let c = parent.apply(w, h, self.apply(w, h, [w / 2.0, h / 2.0]));
-        XKey { x: c[0] - w / 2.0, y: c[1] - h / 2.0, r: self.r + parent.r, s: self.s * parent.s, o: self.o, i: self.i, ax: 0.0, ay: 0.0, dz: self.dz + parent.dz }
+        XKey { x: c[0] - w / 2.0, y: c[1] - h / 2.0, r: self.r + parent.r, s: self.s * parent.s, o: self.o, i: self.i, ax: 0.0, ay: 0.0, dz: self.dz + parent.dz, sp: self.sp }
     }
 
     /// Punto de la escena → punto del dibujo (lo contrario de `apply`).
