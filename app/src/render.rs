@@ -356,11 +356,20 @@ fn draw_layer_flat(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f
         draw_stopmotion(pm, p, layer, frame, t, scale, op, blend);
         return Some(());
     }
-    // Capa de color sólido: llena todo el lienzo (como en el visor), con su opacidad y su modo de fusión.
+    // Capa de color sólido: un rectángulo del tamaño del lienzo que se mueve, gira y escala con la transformación de la capa
+    // (sin transformar, llena todo el lienzo), con su opacidad y su modo de fusión.
     if layer.kind == LayerKind::Solid {
         let mut lp = Pixmap::new(w, h)?;
         let c = layer.solid;
-        lp.fill(Color::from_rgba8(c[0], c[1], c[2], c[3]));
+        if t.is_identity() {
+            lp.fill(Color::from_rgba8(c[0], c[1], c[2], c[3]));
+        } else {
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            paint.anti_alias = true;
+            let rect = tiny_skia::Rect::from_xywh(0.0, 0.0, fw, fh)?;
+            lp.fill_rect(rect, &paint, layer_transform(t, fw, fh, scale), None);
+        }
         let pp = PixmapPaint { opacity: op, blend_mode: blend, ..Default::default() };
         pm.draw_pixmap(0, 0, lp.as_ref(), &pp, Transform::identity(), None);
         return Some(());
@@ -713,6 +722,21 @@ mod tests {
     fn px(pm: &Pixmap, x: u32, y: u32) -> [u8; 4] {
         let c = pm.pixel(x, y).unwrap();
         [c.red(), c.green(), c.blue(), c.alpha()]
+    }
+
+    /// Una capa de color sólido 2D se mueve y se escala con su transformación; sin transformar, llena el lienzo.
+    #[test]
+    fn a_solid_layer_follows_its_position_and_scale() {
+        let mut p = solid_scene(false, 400, 200);
+        let full = render_frame(&p, 0, 1.0).unwrap();
+        assert!(red_width(&full, 100) == 400);
+        p.layers[0].tracks.set_all(0, &XKey { x: 100.0, ..XKey::default() });
+        let moved = render_frame(&p, 0, 1.0).unwrap();
+        assert_eq!(red_width(&moved, 100), 300, "corrida 100 px a la derecha: se ve el fondo a la izquierda");
+        assert!(px(&moved, 50, 100)[1] > 200 && px(&moved, 150, 100)[1] < 100);
+        p.layers[0].tracks.set_all(0, &XKey { s: 0.5, ..XKey::default() });
+        let small = render_frame(&p, 0, 1.0).unwrap();
+        assert_eq!(red_width(&small, 100), 200, "a la mitad, centrada");
     }
 
     fn red_width(pm: &Pixmap, y: u32) -> u32 {
