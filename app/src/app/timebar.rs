@@ -63,7 +63,7 @@ impl LeonApp {
             }
             self.time_counter(ui, self.frame, n, 12.0);
             ui.spacing_mut().item_spacing.x = 1.0;
-            let auto = self.obj_mode && matches!(self.tool, Tool::Select | Tool::RotateObj);
+            let auto = self.obj_mode && matches!(self.tool, Tool::Select | Tool::RotateObj | Tool::Anchor);
             let (dot, dot_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
             ui.painter().circle_filled(dot.center(), 5.0, if auto { Color32::from_rgb(0xe0, 0x40, 0x30) } else { MU });
             if dot_resp

@@ -115,6 +115,7 @@ impl LeonApp {
         self.paint_selection(&painter, origin, z);
         self.paint_node_overlay(&painter, origin, z);
         self.paint_pen_overlay(&painter, origin, z);
+        self.paint_anchor_overlay(&painter, origin, z);
 
         // Rótulo (como «Modo edición | Pelota | 1» del prototipo)
         let path = if self.project.in_comp() { format!("{}  |  ", self.project.comp_path().join(" › ")) } else { String::new() };
@@ -147,12 +148,27 @@ impl LeonApp {
                 ctx.set_cursor_icon(egui::CursorIcon::None);
             } else {
                 ctx.set_cursor_icon(match self.tool {
-                    Tool::Shape | Tool::Picker | Tool::Fill | Tool::Pen => egui::CursorIcon::Crosshair,
+                    Tool::Shape | Tool::Picker | Tool::Fill | Tool::Pen | Tool::Anchor => egui::CursorIcon::Crosshair,
                     Tool::Select | Tool::RotateObj => egui::CursorIcon::Move,
                     t if t.pending() => egui::CursorIcon::NotAllowed,
                     Tool::Zoom => egui::CursorIcon::ZoomIn,
                     _ => egui::CursorIcon::Default,
                 });
+            }
+        }
+    }
+
+    /// Marca del punto de anclaje de la capa actual, con las herramientas que lo usan.
+    fn paint_anchor_overlay(&self, p: &egui::Painter, origin: Pos2, z: f32) {
+        if !matches!(self.tool, Tool::Anchor | Tool::RotateObj) || self.tool.layer_block(self.layer().kind).is_some() || matches!(self.layer().kind, LayerKind::Camera | LayerKind::Audio) {
+            return;
+        }
+        let q = self.project.pivot_at(self.cl, self.frame);
+        let c = Pos2::new(origin.x + q[0] * z, origin.y + q[1] * z);
+        for (w, col) in [(3.5, Color32::from_black_alpha(160)), (1.5, ACCENT)] {
+            p.circle_stroke(c, 7.0, stk(w, col));
+            for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                p.line_segment([c + d * 3.0, c + d * 12.0], stk(w, col));
             }
         }
     }

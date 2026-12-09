@@ -488,6 +488,10 @@ impl XKey {
         let (sn, cs) = self.r.to_radians().sin_cos();
         [x * cs - y * sn + cx + self.x, x * sn + y * cs + cy + self.y]
     }
+    /// Dónde cae en la escena el centro del dibujo (el de la cámara).
+    pub fn center(&self, w: f32, h: f32) -> [f32; 2] {
+        self.apply(w, h, [w / 2.0, h / 2.0])
+    }
     /// La transformación de una capa hija dentro de su madre: primero la de la hija y después la de la madre. Es otra
     /// transformación del mismo tipo (con el anclaje en el centro de la cámara), así que todo lo que usa XKey sirve igual.
     pub fn compose(&self, parent: &XKey, w: f32, h: f32) -> XKey {
@@ -1451,6 +1455,20 @@ impl Project {
     /// profundidad por si un archivo roto trae un ciclo).
     pub fn effective_at(&self, li: usize, f: u32) -> XKey {
         self.effective_inner(li, f, 0)
+    }
+
+    /// Dónde cae en la escena el punto de anclaje de la capa li en el cuadro f (con sus madres y colecciones).
+    pub fn pivot_at(&self, li: usize, f: u32) -> [f32; 2] {
+        let (w, h) = (self.width as f32, self.height as f32);
+        let own = self.layers[li].transform_at(f);
+        self.effective_at(li, f).apply(w, h, [w / 2.0 + own.ax, h / 2.0 + own.ay])
+    }
+
+    /// Lleva el punto de anclaje de la capa li al punto `to` de la escena sin cambiar lo que se ve en el cuadro f.
+    pub fn move_pivot(&mut self, li: usize, f: u32, to: [f32; 2]) {
+        let (w, h) = (self.width as f32, self.height as f32);
+        let p = self.effective_at(li, f).invert(w, h, to);
+        self.layers[li].tracks.move_anchor(f, [p[0] - w / 2.0, p[1] - h / 2.0]);
     }
 
     fn effective_inner(&self, li: usize, f: u32, depth: u8) -> XKey {
@@ -2428,6 +2446,99 @@ mod tests {
         assert!((q[0] - p[0]).abs() < 1e-2 && (q[1] - p[1]).abs() < 1e-2);
         l.tracks.set(Prop::Position, 0, [0.0, 0.0], Interp::Step);
         assert_eq!(l.transform_at(5).x, 0.0);
+    }
+
+    /// Dónde caen en la escena algunos puntos del dibujo de la capa li: si no cambian, la capa se ve igual.
+    fn vista(p: &Project, li: usize, f: u32) -> Vec<[f32; 2]> {
+        let t = p.effective_at(li, f);
+        [[0.0, 0.0], [300.0, 120.0], [900.0, 600.0]].iter().map(|q| t.apply(p.width as f32, p.height as f32, *q)).collect()
+    }
+
+    fn igual(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01)
+    }
+
+    fn proyecto_con_madre_y_coleccion() -> Project {
+        let mut p = Project::demo();
+        p.layers.clear();
+        p.layers.push(Layer::new("hija"));
+        p.layers.push(Layer::new("madre"));
+        p.layers[0].tracks.set_all(0, &XKey { x: 40.0, y: -25.0, r: 30.0, s: 1.5, ax: 60.0, ay: 10.0, ..XKey::default() });
+        p.layers[1].tracks.set_all(0, &XKey { x: -80.0, y: 55.0, r: -70.0, s: 0.6, ax: -30.0, ay: 90.0, ..XKey::default() });
+        assert!(p.set_parent(0, Some(1)));
+        let c = p.group_layers(&[0, 1]).expect("colección");
+        p.layers[c].tracks.set_all(0, &XKey { x: 15.0, r: 45.0, s: 1.2, ..XKey::default() });
+        p
+    }
+
+    #[test]
+    fn mover_el_anclaje_no_cambia_lo_que_se_ve_ni_con_madre_y_coleccion() {
+        let mut p = proyecto_con_madre_y_coleccion();
+        for li in 0..p.layers.len() {
+            let antes: Vec<_> = (0..p.layers.len()).map(|i| vista(&p, i, 0)).collect();
+            p.move_pivot(li, 0, [200.0, 150.0]);
+            let pivot = p.pivot_at(li, 0);
+            assert!((pivot[0] - 200.0).abs() < 0.01 && (pivot[1] - 150.0).abs() < 0.01, "el anclaje queda donde se soltó: {pivot:?}");
+            for (i, a) in antes.iter().enumerate() {
+                assert!(igual(a, &vista(&p, i, 0)), "al mover el anclaje de la capa {li} cambió la capa {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn girar_y_escalar_usan_el_nuevo_anclaje() {
+        let mut p = proyecto_con_madre_y_coleccion();
+        let li = p.layers.iter().position(|l| l.name == "hija").unwrap();
+        p.move_pivot(li, 0, [333.0, 222.0]);
+        let antes = vista(&p, li, 0);
+        let old = p.layers[li].transform_at(0);
+        let new = XKey { r: old.r + 90.0, s: old.s * 2.0, ..old };
+        p.layers[li].tracks.set_changed(0, &new, &old);
+        let pivot = p.pivot_at(li, 0);
+        assert!((pivot[0] - 333.0).abs() < 0.01 && (pivot[1] - 222.0).abs() < 0.01, "el anclaje no se mueve: {pivot:?}");
+        assert!(!igual(&antes, &vista(&p, li, 0)), "el resto sí gira y escala");
+    }
+
+    #[test]
+    fn con_giro_y_escala_fijos_el_anclaje_no_altera_la_animacion_de_posicion() {
+        let mut p = Project::demo();
+        p.layers.clear();
+        p.layers.push(Layer::new("capa"));
+        p.layers[0].tracks.set_all(0, &XKey { r: 25.0, s: 1.4, ..XKey::default() });
+        p.layers[0].tracks.set(Prop::Position, 12, [300.0, -90.0], Interp::Ease);
+        let antes: Vec<_> = (0..=20).map(|f| vista(&p, 0, f)).collect();
+        p.move_pivot(0, 6, [100.0, 80.0]);
+        for (f, a) in antes.iter().enumerate() {
+            assert!(igual(a, &vista(&p, 0, f as u32)), "cambió el cuadro {f}");
+        }
+        assert_eq!(p.layers[0].tracks.prop_frames(Prop::Position), vec![0, 12], "no aparecen claves nuevas de posición");
+    }
+
+    #[test]
+    fn con_giro_animado_el_anclaje_no_cambia_el_cuadro_actual() {
+        let mut p = Project::demo();
+        p.layers.clear();
+        p.layers.push(Layer::new("capa"));
+        p.layers[0].tracks.set_all(0, &XKey::default());
+        p.layers[0].tracks.set(Prop::Rotation, 10, [180.0, 0.0], Interp::Linear);
+        let antes = vista(&p, 0, 5);
+        p.move_pivot(0, 5, [120.0, 90.0]);
+        assert!(igual(&antes, &vista(&p, 0, 5)));
+    }
+
+    #[test]
+    fn el_anclaje_sin_giro_ni_escala_no_anima_la_posicion_y_sin_movimiento_no_crea_claves() {
+        let mut p = Project::demo();
+        p.layers.clear();
+        p.layers.push(Layer::new("capa"));
+        let en_su_sitio = p.pivot_at(0, 3);
+        p.move_pivot(0, 3, en_su_sitio);
+        assert!(p.layers[0].tracks.is_empty());
+        p.move_pivot(0, 3, [100.0, 80.0]);
+        assert!(p.layers[0].tracks.has(Prop::Anchor) && !p.layers[0].tracks.has(Prop::Position));
+        // Se guarda con la capa.
+        let back: Layer = serde_json::from_str(&serde_json::to_string(&p.layers[0]).unwrap()).unwrap();
+        assert_eq!(back.tracks, p.layers[0].tracks);
     }
 
     #[test]

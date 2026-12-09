@@ -133,7 +133,7 @@ impl Tool {
         match self {
             Tool::Select => "Modo objeto: selecciona y mueve capas (crea claves; Mayús gira, Ctrl escala). Modo edición: selecciona trazos.",
             Tool::RotateObj => "Gira la capa alrededor de su punto de anclaje (crea una clave).",
-            Tool::Anchor => "Mueve el punto de anclaje sin mover la capa. Pendiente.",
+            Tool::Anchor => "Arrastra para mover el punto de anclaje (el centro de giro y escala) sin mover la capa.",
             Tool::Camera => "Orbita, desplaza y acerca la cámara activa. Pendiente.",
             Tool::Brush => "Dibujo a mano alzada, con suavizado.",
             Tool::Vector => "Trazos finos a mano alzada, editables, ideales para la limpieza.",
@@ -150,7 +150,7 @@ impl Tool {
     }
     /// Herramientas que aún no hacen nada (se ven en la barra para mostrar el plan).
     pub(crate) fn pending(self) -> bool {
-        matches!(self, Tool::Anchor | Tool::Camera | Tool::Text | Tool::RotateView)
+        matches!(self, Tool::Camera | Tool::Text | Tool::RotateView)
     }
     /// Herramientas que solo miran (no cambian la capa).
     pub(crate) fn is_view(self) -> bool {
@@ -170,6 +170,9 @@ impl Tool {
     /// capas vectoriales (no convierten trazos en píxeles) y el Pincel de píxeles solo actúa en capas de mapa de bits.
     /// Devuelve el motivo si la herramienta no se puede usar en esa clase de capa.
     pub(crate) fn layer_block(self, kind: LayerKind) -> Option<&'static str> {
+        if self == Tool::Anchor && matches!(kind, LayerKind::Camera | LayerKind::Audio) {
+            return Some("Esta capa no tiene punto de anclaje que mover: elige una capa con imagen.");
+        }
         let paints = self.draws() || matches!(self, Tool::Fill);
         if paints && matches!(kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null | LayerKind::Text | LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio | LayerKind::TimeCode) {
             return Some("Esta capa no contiene dibujos: elige una capa vectorial o de mapa de bits.");

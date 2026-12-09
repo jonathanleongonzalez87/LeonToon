@@ -167,6 +167,10 @@ impl LeonApp {
                     self.set_xkey(None);
                 }
             }
+            if t == Tool::Anchor {
+                let tr = self.layer().transform_at(self.frame);
+                ui.label(RichText::new(format!("anclaje x {:.0}  y {:.0}", tr.ax, tr.ay)).color(MU));
+            }
             // El nombre de la capa solo se muestra si cabe (con paneles más anchos la cabecera se estrecha).
             let layer_text = { let l = self.layer(); format!("Capa {}, {}", l.name, l.kind.label().to_lowercase()) };
             let need = layer_text.chars().count() as f32 * 6.2 + 24.0;
