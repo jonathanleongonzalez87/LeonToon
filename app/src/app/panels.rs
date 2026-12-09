@@ -905,10 +905,13 @@ impl LeonApp {
                 if let Some(why) = t.layer_block(kind) {
                     muted(ui, why);
                 } else {
+                    // La muestra del pincel va arriba, junto a la lista y a los valores principales, en las dos herramientas.
                     if t == Tool::Brush && bitmap {
+                        self.brush_preview(ui);
                         self.brush_presets_ui(ui);
                     }
                     if matches!(t, Tool::Vector | Tool::Pen) {
+                        self.vector_preview(ui);
                         self.vector_presets_ui(ui, false);
                     }
                     if t.draws() {
@@ -942,7 +945,6 @@ impl LeonApp {
                             ui.checkbox(&mut self.pressure, "Activa");
                         });
                         if t == Tool::Brush && bitmap {
-                            self.brush_preview(ui);
                             self.brush_sections(ui);
                             if ui.small_button("Restablecer pincel").on_hover_text("Vuelve a la punta redonda y dura").clicked() {
                                 self.brush = Default::default();
@@ -1271,13 +1273,42 @@ impl LeonApp {
                 None => self.brush_prev = Some((key, ui.ctx().load_texture("brush_prev", img, egui::TextureOptions::LINEAR))),
             }
         }
-        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), Sense::hover());
-        ui.painter().rect_filled(r, 4.0, UI0);
-        ui.painter().rect_stroke(r, 4.0, stk(1.0, LINE), EStrokeKind::Inside);
-        if let Some((_, tex)) = &self.brush_prev {
-            let img = Rect::from_center_size(r.center(), Vec2::new(240.0, 60.0).min(r.size() - Vec2::splat(4.0)));
-            ui.painter().image(tex.id(), img, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-        }
+        let tex = self.brush_prev.as_ref().map(|(_, t)| t.id());
+        sticky_preview(ui, |p, r| {
+            if let Some(id) = tex {
+                let img = Rect::from_center_size(r.center(), Vec2::new(240.0, 60.0).min(r.size() - Vec2::splat(4.0)));
+                p.image(id, img, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+        });
+    }
+}
+
+/// El recuadro de la muestra del pincel: el mismo para el pincel de píxeles y el lápiz vectorial. Queda fijo arriba del panel
+/// cuando se baja a los valores: reserva su sitio en el panel y, si ese sitio ya salió por arriba, se dibuja en el borde superior
+/// de la zona visible.
+pub(super) fn sticky_preview(ui: &mut egui::Ui, paint: impl FnOnce(&egui::Painter, Rect)) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), Sense::hover());
+    let top = ui.clip_rect().min.y;
+    let draw = |p: &egui::Painter, r: Rect| {
+        p.rect_filled(r, 4.0, UI0);
+        p.rect_stroke(r, 4.0, stk(1.0, LINE), EStrokeKind::Inside);
+        paint(p, r);
+    };
+    if r.min.y >= top || !ui.is_rect_visible(Rect::from_min_size(Pos2::new(r.min.x, top), r.size())) {
+        draw(ui.painter(), r);
+    } else {
+        egui::Area::new(egui::Id::new("sticky_brush_preview")).order(egui::Order::Middle).fixed_pos(Pos2::new(r.min.x, top)).interactable(false).show(ui.ctx(), |ui| {
+            let (rr, _) = ui.allocate_exact_size(r.size(), Sense::hover());
+            draw(ui.painter(), rr);
+        });
+    }
+}
+
+impl LeonApp {
+    /// Muestra del lápiz vectorial con lo que está en pantalla (grosor, opacidad y estilo), con el motor real.
+    fn vector_preview(&mut self, ui: &mut egui::Ui) {
+        let (size, opacity, style) = (self.pencil_size.min(34.0), self.stroke_opacity, self.vstyle.clone());
+        sticky_preview(ui, |p, r| super::vectorui::paint_sample(p, r.shrink(2.0), size, opacity, &style));
     }
 }
 
