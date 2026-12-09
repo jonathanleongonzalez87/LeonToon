@@ -856,7 +856,14 @@ impl LeonApp {
                     if resp_sw.on_hover_text(if animated { "Cronómetro activo: pulsa para dejar de animar esta propiedad (borra sus claves)" } else { "Pulsa para animar esta propiedad desde el cuadro actual" }).clicked() {
                         acts.push(Act::Stopwatch(li, p));
                     }
-                    painter.text(Pos2::new(ix + 26.0, y + rh / 2.0), Align2::LEFT_CENTER, p.name(), FontId::proportional(11.5), TX);
+                    let in_space = self.project.layers[li].is3d;
+                    let label = match p {
+                        Prop::Position if in_space => "Posición X · Y",
+                        Prop::Depth => "Posición Z (distancia)",
+                        Prop::Rotation if self.project.layers[li].kind == LayerKind::Camera => "Giro de la cámara",
+                        _ => p.name(),
+                    };
+                    painter.text(Pos2::new(ix + 26.0, y + rh / 2.0), Align2::LEFT_CENTER, label, FontId::proportional(11.5), TX);
                     painter.text(Pos2::new(ix + 26.0 + 100.0, y + rh / 2.0), Align2::LEFT_CENTER, prop_key(p), FontId::proportional(9.5), INK3);
                     // Propiedades de audio: valor en este cuadro (con claves o fijo), con su unidad.
                     if p.is_audio() {

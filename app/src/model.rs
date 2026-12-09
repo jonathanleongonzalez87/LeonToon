@@ -1515,12 +1515,21 @@ impl Project {
     /// profundidad. Es la del visor 2D, la exportación y la edición.
     pub fn effective_at(&self, li: usize, f: u32) -> XKey {
         let t = self.effective_flat_at(li, f);
-        let k = self.perspective_at(li, f);
-        if k == 1.0 {
+        let l = &self.layers[li];
+        if !l.is3d || l.kind == LayerKind::Camera {
             return t;
         }
+        // La cámara (su posición X/Y y su giro) mueve y gira lo que ve; la perspectiva lo achica o agranda según la distancia.
+        let k = self.perspective_at(li, f);
+        let cam = self.layers.iter().find(|c| c.kind == LayerKind::Camera && c.visible).map(|c| c.transform_at(f)).unwrap_or_default();
+        if k == 1.0 && cam.x == 0.0 && cam.y == 0.0 && cam.r == 0.0 {
+            return t;
+        }
+        let (sn, cs) = (-cam.r).to_radians().sin_cos();
+        let (px, py) = (-cam.x * k, -cam.y * k);
+        let view = XKey { s: k, r: -cam.r, x: px * cs - py * sn, y: px * sn + py * cs, ..XKey::default() };
         let (w, h) = (self.width as f32, self.height as f32);
-        t.compose(&XKey { s: k, ..XKey::default() }, w, h)
+        t.compose(&view, w, h)
     }
 
     /// Como `effective_at` pero sin perspectiva: dónde está la capa en el espacio 3D (la vista 3D proyecta ella misma).
@@ -2619,6 +2628,35 @@ mod tests {
         p.layers[0].tracks.set(Prop::Depth, 0, [0.0, 0.0], Interp::Linear);
         p.layers[0].tracks.set(Prop::Depth, 10, [2400.0, 0.0], Interp::Linear);
         assert!(p.effective_at(0, 10).s < p.effective_at(0, 0).s);
+    }
+
+    /// La cámara (Issue #208): su posición X/Y desplaza lo que ve (más las capas cercanas que las lejanas) y su giro lo gira.
+    #[test]
+    fn la_camara_mueve_y_gira_lo_que_ve_pero_no_las_capas_2d() {
+        let mut p = Project::demo();
+        p.layers.clear();
+        let mut near = Layer::new("cerca");
+        near.is3d = true;
+        near.depth = -1200.0;
+        let mut far = Layer::new("lejos");
+        far.is3d = true;
+        far.depth = 2400.0;
+        let flat = Layer::new("plana");
+        let mut cam = Layer::new("Cámara");
+        cam.kind = LayerKind::Camera;
+        cam.is3d = true;
+        cam.depth = -CAM_DIST;
+        cam.tracks.set_all(0, &XKey { x: 100.0, ..XKey::default() });
+        p.layers.extend([near, far, flat, cam]);
+        let (w, h) = (p.width as f32, p.height as f32);
+        let at = |i: usize| p.effective_at(i, 0).apply(w, h, [w / 2.0, h / 2.0])[0] - w / 2.0;
+        assert!((at(0) + 200.0).abs() < 0.01, "cerca (x2): la cámara va a la derecha y la capa se corre el doble: {}", at(0));
+        assert!((at(1) + 50.0).abs() < 0.01, "lejos (x0.5): se corre la mitad: {}", at(1));
+        assert!(at(2).abs() < 0.01, "las 2D no se mueven");
+        // Giro de la cámara: gira lo que ve alrededor del centro.
+        p.layers[3].tracks.set_all(0, &XKey { r: 90.0, ..XKey::default() });
+        assert!((p.effective_at(0, 0).r + 90.0).abs() < 0.01);
+        assert_eq!(p.effective_at(2, 0).r, 0.0);
     }
 
     #[test]
