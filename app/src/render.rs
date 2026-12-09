@@ -2,6 +2,7 @@
 
 use crate::model::{Drawing, Layer, LayerKind, Project, Rgba, Stroke, XKey};
 use crate::raster::Raster;
+use crate::space3d::Warp;
 use std::path::Path;
 use tiny_skia::{BlendMode, Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, PixmapRef, Transform};
 
@@ -227,15 +228,132 @@ fn draw_layer(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32, a
     if layer.kind == LayerKind::Precomp {
         return draw_precomp(pm, p, li, frame, scale, any_solo, depth);
     }
-    let (fw, fh) = (p.width as f32, p.height as f32);
-    let (w, h) = (pm.width(), pm.height());
     let t = p.effective_at(li, frame);
     let op = (layer.opacity * t.o).clamp(0.0, 1.0);
     if !p.shows(li, frame, any_solo) || op <= 0.0 {
         return Some(());
     }
+    // Una capa 3D inclinada (o con escala por eje o anclaje Z): se dibuja plana, tal cual, y se alabea en perspectiva sobre `pm`.
+    let warp = p.layer_warp(li, frame);
+    if warp == Warp::Hidden {
+        return Some(()); // de canto: no se ve
+    }
+    if let Warp::Matrix(hm) = warp {
+        let mut flat = Pixmap::new(pm.width(), pm.height())?;
+        draw_layer_flat(&mut flat, p, li, frame, scale, &XKey::default(), 1.0, BlendMode::SourceOver)?;
+        // La capa plana está en píxeles de salida (escala `scale`): la homografía va de píxeles a píxeles.
+        let sc = [scale, scale, 1.0];
+        let hp = [0, 1, 2].map(|i| [0, 1, 2].map(|j| hm[i][j] * sc[i] / sc[j]));
+        warp_over(pm, &flat, &hp, op, blend_mode(layer.blend));
+        return Some(());
+    }
+    draw_layer_flat(pm, p, li, frame, scale, &t, op, blend_mode(layer.blend))
+}
+
+/// Alabea `src` con la homografía `h` (de píxel de `src` a píxel de `pm`, con la profundidad en la tercera fila) y lo mezcla sobre `pm`
+/// con la opacidad y el modo de fusión. Para cada píxel de destino se invierte la homografía y se muestrea `src` en bilineal
+/// (premultiplicado; fuera de `src` es transparente, así el borde sale suavizado). Lo que cae a menos de `MIN_DEPTH` de la cámara no se dibuja.
+fn warp_over(pm: &mut Pixmap, src: &Pixmap, h: &[[f32; 3]; 3], op: f32, blend: BlendMode) {
+    use crate::space3d::{inverse, project, MIN_DEPTH};
+    let Some(inv) = inverse(h) else { return };
+    let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+    let (sw, sh) = (src.width() as i32, src.height() as i32);
+    // Rectángulo de destino: el de las cuatro esquinas de `src` si todas están delante de la cámara; si no, toda la pantalla.
+    let cs = [[0.0, 0.0], [sw as f32, 0.0], [sw as f32, sh as f32], [0.0, sh as f32]].map(|c| project(h, c));
+    let (mut x0, mut y0, mut x1, mut y1) = (0, 0, pw, ph);
+    if cs.iter().all(|c| c.is_some()) {
+        let pts: Vec<[f32; 3]> = cs.iter().flatten().copied().collect();
+        let (lo_x, hi_x) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
+        let (lo_y, hi_y) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
+        x0 = (lo_x.floor() as i64 - 1).clamp(0, pw as i64) as i32;
+        y0 = (lo_y.floor() as i64 - 1).clamp(0, ph as i64) as i32;
+        x1 = (hi_x.ceil() as i64 + 1).clamp(0, pw as i64) as i32;
+        y1 = (hi_y.ceil() as i64 + 1).clamp(0, ph as i64) as i32;
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let Some(mut out) = Pixmap::new((x1 - x0) as u32, (y1 - y0) as u32) else { return };
+    let (ow, sd) = (out.width() as usize, src.data());
+    let max_lam = 1.0 / MIN_DEPTH as f64;
+    let rs = sw as usize * 4;
+    let fetch = |qx: i32, qy: i32| -> [u32; 4] {
+        if qx < 0 || qy < 0 || qx >= sw || qy >= sh {
+            return [0; 4];
+        }
+        let i = (qy as usize * sw as usize + qx as usize) * 4;
+        [sd[i] as u32, sd[i + 1] as u32, sd[i + 2] as u32, sd[i + 3] as u32]
+    };
+    // Una fila de destino: u, v y lam cambian linealmente a lo largo de ella, así que se avanza sumando.
+    let row_fn = |y: i32, row: &mut [u8]| {
+        let (px, py) = (x0 as f64 + 0.5, y as f64 + 0.5);
+        let mut un = inv[0][0] * px + inv[0][1] * py + inv[0][2];
+        let mut vn = inv[1][0] * px + inv[1][1] * py + inv[1][2];
+        let mut lam = inv[2][0] * px + inv[2][1] * py + inv[2][2];
+        for o in row.chunks_exact_mut(4) {
+            // 1/lam es la profundidad del punto del plano que cae en este píxel (detrás de la cámara o demasiado cerca, nada).
+            // Está dentro de `src` si -1 px < u/lam < ancho y lo mismo en v: se comprueba sin dividir.
+            if lam > 0.0 && lam < max_lam && un > -lam && vn > -lam && un < sw as f64 * lam && vn < sh as f64 * lam {
+                let r = 1.0 / lam;
+                // su + 1 y sv + 1 son positivos (se comprobó arriba): truncar es el piso, sin llamar a `floor`.
+                let (su, sv) = (un * r + 0.5, vn * r + 0.5);
+                let (iu, iv) = (su as i32, sv as i32);
+                let (tx, ty) = (((su - iu as f64) * 256.0) as u32, ((sv - iv as f64) * 256.0) as u32);
+                let (ix, iy) = (iu - 1, iv - 1);
+                let ws = [(256 - tx) * (256 - ty), tx * (256 - ty), (256 - tx) * ty, tx * ty];
+                if ix >= 0 && iy >= 0 && ix + 1 < sw && iy + 1 < sh {
+                    // Los cuatro texeles están dentro: acceso directo.
+                    let i = (iy as usize * sw as usize + ix as usize) * 4;
+                    let (a, b) = (&sd[i..i + 8], &sd[i + rs..i + rs + 8]);
+                    for c in 0..4 {
+                        let acc = a[c] as u32 * ws[0] + a[c + 4] as u32 * ws[1] + b[c] as u32 * ws[2] + b[c + 4] as u32 * ws[3];
+                        o[c] = ((acc + 32768) >> 16) as u8;
+                    }
+                } else {
+                    let ts = [fetch(ix, iy), fetch(ix + 1, iy), fetch(ix, iy + 1), fetch(ix + 1, iy + 1)];
+                    for c in 0..4 {
+                        let acc = ts[0][c] * ws[0] + ts[1][c] * ws[1] + ts[2][c] * ws[2] + ts[3][c] * ws[3];
+                        o[c] = ((acc + 32768) >> 16) as u8;
+                    }
+                }
+            }
+            un += inv[0][0];
+            vn += inv[1][0];
+            lam += inv[2][0];
+        }
+    };
+    // Las filas son independientes: las cuadros grandes se reparten entre los hilos de la máquina (con un tope).
+    let mut rows: Vec<(i32, &mut [u8])> = out.data_mut().chunks_mut(ow * 4).enumerate().map(|(i, r)| (y0 + i as i32, r)).collect();
+    let threads = if ow * rows.len() > 150_000 { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
+    if threads <= 1 {
+        for (y, r) in rows.iter_mut() {
+            row_fn(*y, r);
+        }
+    } else {
+        let per = rows.len().div_ceil(threads);
+        let row_fn = &row_fn;
+        std::thread::scope(|sc| {
+            for part in rows.chunks_mut(per) {
+                sc.spawn(move || {
+                    for (y, r) in part.iter_mut() {
+                        row_fn(*y, r);
+                    }
+                });
+            }
+        });
+    }
+    let pp = PixmapPaint { opacity: op, blend_mode: blend, ..Default::default() };
+    pm.draw_pixmap(x0, y0, out.as_ref(), &pp, Transform::identity(), None);
+}
+
+/// Dibuja el contenido de una capa (sin precomposición) sobre `pm` con la transformación `t`, la opacidad `op` y el modo de fusión `blend`.
+#[allow(clippy::too_many_arguments)]
+fn draw_layer_flat(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32, t: &XKey, op: f32, blend: BlendMode) -> Option<()> {
+    let layer = &p.layers[li];
+    let (fw, fh) = (p.width as f32, p.height as f32);
+    let (w, h) = (pm.width(), pm.height());
     if layer.kind == LayerKind::StopMotion {
-        draw_stopmotion(pm, p, layer, frame, &t, scale, op, blend_mode(layer.blend));
+        draw_stopmotion(pm, p, layer, frame, t, scale, op, blend);
         return Some(());
     }
     // Capa de color sólido: llena todo el lienzo (como en el visor), con su opacidad y su modo de fusión.
@@ -243,7 +361,7 @@ fn draw_layer(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32, a
         let mut lp = Pixmap::new(w, h)?;
         let c = layer.solid;
         lp.fill(Color::from_rgba8(c[0], c[1], c[2], c[3]));
-        let pp = PixmapPaint { opacity: op, blend_mode: blend_mode(layer.blend), ..Default::default() };
+        let pp = PixmapPaint { opacity: op, blend_mode: blend, ..Default::default() };
         pm.draw_pixmap(0, 0, lp.as_ref(), &pp, Transform::identity(), None);
         return Some(());
     }
@@ -253,8 +371,8 @@ fn draw_layer(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32, a
             if !par.text.trim().is_empty() {
                 let bx = crate::tcdraw::render_text(par, fw)?;
                 let (x, y) = crate::tcdraw::place_at(par.anchor, par.margin, bx.width() as f32, bx.height() as f32, fw, fh);
-                let tr = Transform::from_translate(x, y).post_concat(layer_transform(&t, fw, fh, scale));
-                let pp = PixmapPaint { opacity: op, blend_mode: blend_mode(layer.blend), quality: FilterQuality::Bilinear, ..Default::default() };
+                let tr = Transform::from_translate(x, y).post_concat(layer_transform(t, fw, fh, scale));
+                let pp = PixmapPaint { opacity: op, blend_mode: blend, quality: FilterQuality::Bilinear, ..Default::default() };
                 pm.draw_pixmap(0, 0, bx.as_ref(), &pp, tr, None);
             }
         }
@@ -265,15 +383,15 @@ fn draw_layer(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32, a
         let par = layer.tc.unwrap_or_default();
         let bx = crate::tcdraw::render_box(&par, &crate::tcdraw::runs(p, layer, frame))?;
         let (x, y) = crate::tcdraw::place(&par, bx.width() as f32, bx.height() as f32, fw, fh);
-        let tr = Transform::from_translate(x, y).post_concat(layer_transform(&t, fw, fh, scale));
-        let pp = PixmapPaint { opacity: op, blend_mode: blend_mode(layer.blend), quality: FilterQuality::Bilinear, ..Default::default() };
+        let tr = Transform::from_translate(x, y).post_concat(layer_transform(t, fw, fh, scale));
+        let pp = PixmapPaint { opacity: op, blend_mode: blend, quality: FilterQuality::Bilinear, ..Default::default() };
         pm.draw_pixmap(0, 0, bx.as_ref(), &pp, tr, None);
         return Some(());
     }
     if let Some(d) = layer.drawing_at(frame) {
         let mut lp = Pixmap::new(w, h)?;
-        draw_drawing(&mut lp, d, layer_transform(&t, fw, fh, scale));
-        let pp = PixmapPaint { opacity: op, blend_mode: blend_mode(layer.blend), ..Default::default() };
+        draw_drawing(&mut lp, d, layer_transform(t, fw, fh, scale));
+        let pp = PixmapPaint { opacity: op, blend_mode: blend, ..Default::default() };
         pm.draw_pixmap(0, 0, lp.as_ref(), &pp, Transform::identity(), None);
     }
     Some(())
@@ -571,4 +689,129 @@ pub fn save_rgba_png(w: u32, h: u32, rgba: &[u8], path: &Path) -> Result<(), Str
         }
     }
     pm.save_png(path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Interp;
+    use crate::tracks::Prop;
+
+    /// Una capa de color sólido rojo en un encuadre de 400×200 con fondo blanco (sin cámara: la de por defecto).
+    fn solid_scene(is3d: bool, w: u32, h: u32) -> Project {
+        let mut p = Project::blank(w, h, 24, 10);
+        p.layers.clear();
+        let mut l = Layer::new("rojo");
+        l.kind = LayerKind::Solid;
+        l.solid = [200, 0, 0, 255];
+        l.is3d = is3d;
+        l.depth = 0.0;
+        p.layers.push(l);
+        p
+    }
+
+    fn px(pm: &Pixmap, x: u32, y: u32) -> [u8; 4] {
+        let c = pm.pixel(x, y).unwrap();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    }
+
+    fn red_width(pm: &Pixmap, y: u32) -> u32 {
+        (0..pm.width()).filter(|x| px(pm, *x, y)[1] < 100).count() as u32
+    }
+
+    fn tilt(p: &mut Project, ry: f32) {
+        p.layers[0].tracks.set(Prop::RotY, 0, [ry, 0.0], Interp::Linear);
+    }
+
+    #[test]
+    fn una_capa_inclinada_se_exporta_mas_angosta_y_alabeada() {
+        let mut p = solid_scene(true, 400, 200);
+        let flat = render_frame(&p, 0, 1.0).unwrap();
+        assert_eq!(red_width(&flat, 100), 400);
+        tilt(&mut p, 45.0);
+        let tilted = render_frame(&p, 0, 1.0).unwrap();
+        // El píxel central conserva el color; el ancho ocupado baja de 0.85 del de la capa sin inclinar.
+        let c = px(&tilted, 200, 100);
+        assert!(c[0] > 190 && c[1] < 10, "centro: {c:?}");
+        let w = red_width(&tilted, 100);
+        assert!((w as f32) < 400.0 * 0.85, "ancho {w}");
+        // Ry positivo aleja el borde derecho (se ve más bajo): el rincón de arriba a la derecha es fondo y el de arriba a la izquierda no.
+        assert_eq!(px(&tilted, 397, 2), [255, 255, 255, 255]);
+        assert!(px(&tilted, 70, 30)[1] < 10, "el lado cercano de la capa sigue ahí");
+    }
+
+    #[test]
+    fn de_canto_o_detras_de_la_camara_no_se_dibuja_ni_hay_panico() {
+        let mut p = solid_scene(true, 400, 200);
+        tilt(&mut p, 90.0);
+        let pm = render_frame(&p, 0, 1.0).unwrap();
+        assert!(pm.data().chunks(4).all(|c| c == [255, 255, 255, 255]), "de canto: solo fondo");
+        let mut p = solid_scene(true, 400, 200);
+        p.layers[0].depth = -3000.0; // detrás de la cámara (en -2400)
+        tilt(&mut p, 20.0);
+        let pm = render_frame(&p, 0, 1.0).unwrap();
+        assert!(pm.data().chunks(4).all(|c| c == [255, 255, 255, 255]), "detrás de la cámara: solo fondo");
+    }
+
+    #[test]
+    fn las_capas_2d_y_las_3d_sin_inclinar_siguen_dibujando_byte_a_byte_lo_mismo() {
+        let flat2d = render_frame(&solid_scene(false, 400, 200), 3, 0.5).unwrap();
+        // Una capa 2D ignora las propiedades 3D, aunque vengan en el archivo.
+        let mut p = solid_scene(false, 400, 200);
+        tilt(&mut p, 50.0);
+        p.layers[0].tracks.set(Prop::ScaleY, 0, [2.0, 0.0], Interp::Linear);
+        assert_eq!(render_frame(&p, 3, 0.5).unwrap().data(), flat2d.data());
+        // Una 3D en el plano de la cámara y sin inclinar sale igual que la 2D (camino afín).
+        assert_eq!(render_frame(&solid_scene(true, 400, 200), 3, 0.5).unwrap().data(), flat2d.data());
+        // Orientación Z sin inclinación = un giro más: el mismo camino afín que `Rotación`.
+        let mut a = solid_scene(true, 400, 200);
+        a.layers[0].tracks.set(Prop::OrientZ, 0, [30.0, 0.0], Interp::Linear);
+        let mut b = solid_scene(true, 400, 200);
+        b.layers[0].tracks.set(Prop::Rotation, 0, [30.0, 0.0], Interp::Linear);
+        assert_eq!(render_frame(&a, 0, 1.0).unwrap().data(), render_frame(&b, 0, 1.0).unwrap().data());
+    }
+
+    #[test]
+    fn en_el_visor_solo_se_compone_aparte_cuando_hay_inclinacion() {
+        let mut p = solid_scene(true, 400, 200);
+        assert!(!p.has_tilt_at(0));
+        tilt(&mut p, 30.0);
+        assert!(p.has_tilt_at(0));
+        // Una capa 2D no cuenta aunque traiga inclinación.
+        p.layers[0].is3d = false;
+        assert!(!p.has_tilt_at(0));
+    }
+
+    /// Mide el costo del alabeo (`cargo test --release tiempos_del_alabeo -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn tiempos_del_alabeo() {
+        for (w, h, scale) in [(1920u32, 1080u32, 1.0f32), (1280, 720, 0.5)] {
+            let mut p = solid_scene(true, w, h);
+            let t0 = std::time::Instant::now();
+            for _ in 0..5 {
+                let _ = render_frame(&p, 0, scale).unwrap();
+            }
+            println!("  sin inclinar: {:.1} ms", t0.elapsed().as_secs_f32() * 200.0);
+            tilt(&mut p, 45.0);
+            let t0 = std::time::Instant::now();
+            let n = 5;
+            for _ in 0..n {
+                let _ = render_frame(&p, 0, scale).unwrap();
+            }
+            println!("{w}x{h} a escala {scale}: {:.1} ms por cuadro", t0.elapsed().as_secs_f32() * 1000.0 / n as f32);
+            // Solo el alabeo (sin dibujar la capa plana ni mezclar).
+            let hm = p.layer_homography(0, 0).unwrap();
+            let sc = [scale, scale, 1.0];
+            let hp = [0, 1, 2].map(|i| [0, 1, 2].map(|j| hm[i][j] * sc[i] / sc[j]));
+            let mut src = Pixmap::new((w as f32 * scale) as u32, (h as f32 * scale) as u32).unwrap();
+            src.fill(Color::from_rgba8(200, 0, 0, 255));
+            let mut dst = Pixmap::new(src.width(), src.height()).unwrap();
+            let t0 = std::time::Instant::now();
+            for _ in 0..n {
+                warp_over(&mut dst, &src, &hp, 1.0, BlendMode::SourceOver);
+            }
+            println!("  solo warp_over: {:.1} ms", t0.elapsed().as_secs_f32() * 1000.0 / n as f32);
+        }
+    }
 }

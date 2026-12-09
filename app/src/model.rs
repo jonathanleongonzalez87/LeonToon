@@ -1579,14 +1579,15 @@ impl Project {
 
     fn effective_inner(&self, li: usize, f: u32, depth: u8) -> XKey {
         let (w, h) = (self.width as f32, self.height as f32);
-        let mut t = self.layers[li].transform_at(f);
+        // Sin inclinación 3D, la orientación Z es un giro más (ver `XKey::folded`).
+        let mut t = self.layers[li].transform_at(f).folded();
         let mut cur = li;
         for _ in 0..16 {
             let Some(pi) = self.layers[cur].parent.and_then(|u| self.index_of_uid(u)) else { break };
             if pi == li {
                 break;
             }
-            t = t.compose(&self.layers[pi].transform_at(f), w, h);
+            t = t.compose(&self.layers[pi].transform_at(f).folded(), w, h);
             cur = pi;
         }
         // Una capa de una colección se mueve con ella, y la colección con la suya, a cualquier profundidad.
@@ -3271,6 +3272,39 @@ mod tests {
         d.strokes.push(Stroke { kind: ShapeKind::Line, points: vec![[0.0, 0.0], [100.0, 0.0]], color: [0, 0, 0, 255], width: 2.0, closed: false, fill: None, pressure: Vec::new(), style: None, original: None, nodes: None });
         assert!(d.erase([50.0, 0.0], 5.0));
         assert_eq!(d.strokes.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod space3_tests {
+    use super::*;
+
+    #[test]
+    fn una_transformacion_vieja_se_lee_sin_propiedades_3d_y_no_las_escribe() {
+        let k: XKey = serde_json::from_str(r#"{"x":1.0,"y":2.0,"r":3.0,"s":1.0,"o":1.0}"#).unwrap();
+        assert!(k.sp.is_default() && k.is_identity() == false);
+        assert!(!serde_json::to_string(&k).unwrap().contains("sp"));
+        let mut t = k;
+        t.sp.ry = 20.0;
+        assert!(!t.is_identity() && serde_json::to_string(&t).unwrap().contains("\"sp\""));
+    }
+
+    #[test]
+    fn un_hijo_inclinado_conserva_su_anclaje_y_cae_donde_lo_lleva_su_madre() {
+        let child = XKey { x: 30.0, y: -10.0, r: 20.0, ax: 40.0, ay: 15.0, sp: Space3 { ry: 30.0, ..Space3::default() }, ..XKey::default() };
+        let parent = XKey { x: -50.0, y: 40.0, r: -35.0, s: 0.8, ..XKey::default() };
+        let c = child.compose(&parent, 400.0, 200.0);
+        assert_eq!((c.ax, c.ay, c.sp.ry), (40.0, 15.0, 30.0));
+        // El punto del anclaje cae donde la madre lleva el del hijo.
+        let want = parent.apply(400.0, 200.0, child.apply(400.0, 200.0, [240.0, 115.0]));
+        let got = c.apply(400.0, 200.0, [240.0, 115.0]);
+        assert!((want[0] - got[0]).abs() < 1e-3 && (want[1] - got[1]).abs() < 1e-3);
+        // Y el resto del plano (sin inclinar) sigue siendo la misma transformación afín.
+        let flat = XKey { sp: Space3::default(), ..child };
+        let (a, b) = (flat.compose(&parent, 400.0, 200.0), XKey { sp: Space3::default(), ..c });
+        let p = [7.0, 99.0];
+        let (pa, pb) = (a.apply(400.0, 200.0, p), b.apply(400.0, 200.0, p));
+        assert!((pa[0] - pb[0]).abs() < 1e-2 && (pa[1] - pb[1]).abs() < 1e-2);
     }
 }
 
