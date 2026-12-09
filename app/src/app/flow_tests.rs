@@ -525,6 +525,84 @@ fn solid_color_layers_are_exported_like_in_the_viewer() {
     assert_eq!(px(&pm, 100.0, 100.0, 0.1), [10, 200, 10, 255]);
 }
 
+/// Mover el punto de anclaje (Issue #11) no cambia ni un píxel de lo que se exporta.
+#[test]
+fn moving_the_anchor_point_does_not_change_the_exported_image() {
+    let mut p = Project::demo();
+    let li = p.layers.iter().position(|l| l.kind == LayerKind::Vector).unwrap();
+    p.layers[li].tracks.set_all(0, &XKey { x: 60.0, y: -40.0, r: 20.0, s: 1.25, ..XKey::default() });
+    let before = render::render_frame(&p, 0, 0.5).unwrap();
+    p.move_pivot(li, 0, [240.0, 500.0]);
+    assert!(p.layers[li].transform_at(0).ax != 0.0);
+    let after = render::render_frame(&p, 0, 0.5).unwrap();
+    // El borde suavizado puede variar un nivel por redondeo.
+    let worst = before.data().iter().zip(after.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(worst <= 2, "diferencia máxima {worst}");
+}
+
+/// Las capas de Texto y Time Code (v0.5.0) también se quedan en su sitio al mover el anclaje.
+#[test]
+fn moving_the_anchor_point_keeps_text_and_time_code_layers_in_place() {
+    for kind in [LayerKind::Text, LayerKind::TimeCode] {
+        let mut p = Project::demo();
+        p.layers.clear();
+        let mut l = Layer::new("Rótulo");
+        l.kind = kind;
+        if kind == LayerKind::Text {
+            l.text = Some(crate::model::TextParams { text: "Hola".into(), anchor: 4, ..Default::default() });
+        } else {
+            // En el centro: en su esquina por defecto, el giro y la escala de abajo lo sacarían del cuadro.
+            l.tc = Some(crate::model::TimeCodeParams { anchor: 4, ..Default::default() });
+        }
+        l.tracks.set_all(0, &XKey { x: 30.0, y: -20.0, r: 15.0, s: 1.3, ..XKey::default() });
+        p.layers.push(l);
+        let before = render::render_frame(&p, 0, 0.5).unwrap();
+        p.move_pivot(0, 0, [200.0, 450.0]);
+        let after = render::render_frame(&p, 0, 0.5).unwrap();
+        // La caja de texto se compone como imagen: el suavizado de los bordes admite una variación pequeña.
+        let worst = before.data().iter().zip(after.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(worst <= 3, "{kind:?}: diferencia máxima {worst}");
+        let mut empty = p.clone();
+        empty.layers.clear();
+        let blank = render::render_frame(&empty, 0, 0.5).unwrap();
+        assert!(blank.data() != after.data(), "{kind:?}: la capa debe verse");
+    }
+}
+
+/// El papel cebolla de cada capa (Issue #10) viene activado, solo se guarda cuando se desactiva y los proyectos
+/// anteriores se abren con él activado.
+#[test]
+fn per_layer_onion_skin_is_saved_only_when_turned_off_and_old_projects_open_with_it_on() {
+    for old in [V010_DEMO, V010_COMPLETO] {
+        let p: Project = serde_json::from_slice(old).unwrap();
+        assert!(p.layers.iter().all(|l| l.onion));
+    }
+    let mut p = Project::demo();
+    assert!(p.layers.iter().all(|l| l.onion));
+    assert!(!serde_json::to_string(&p).unwrap().contains("\"onion\""), "activado no ocupa nada en el archivo");
+    p.layers[1].onion = false;
+    let text = serde_json::to_string(&p).unwrap();
+    assert_eq!(text.matches("\"onion\":false").count(), 1);
+    let back: Project = serde_json::from_str(&text).unwrap();
+    assert!(back.layers[0].onion && !back.layers[1].onion);
+}
+
+/// Varias capas de dibujos pueden mostrar papel cebolla a la vez; las demás siguen como antes (solo la actual).
+#[test]
+fn onion_skin_shows_on_every_drawing_layer_that_has_it_on() {
+    let mut p = Project::demo();
+    p.layers.clear();
+    for kind in [LayerKind::Vector, LayerKind::Bitmap, LayerKind::StopMotion] {
+        let mut l = Layer::new("Capa");
+        l.kind = kind;
+        p.layers.push(l);
+    }
+    assert!(p.shows_onion(0, 0) && p.shows_onion(1, 0), "las de dibujos, aunque no sean la actual");
+    assert!(!p.shows_onion(2, 0) && p.shows_onion(2, 2), "Stop Motion, solo si es la actual");
+    p.layers[0].onion = false;
+    assert!(!p.shows_onion(0, 0), "apagado, ni siquiera en la actual");
+}
+
 // ---------- Stop Motion (Issue #59) ----------
 
 #[test]

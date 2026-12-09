@@ -314,6 +314,38 @@ impl Tracks {
         }
     }
 
+    /// Suma `d` a todas las claves de una propiedad. Sin claves, pone una en el cuadro `f` (vale para toda la capa).
+    fn offset(&mut self, p: Prop, d: [f32; 2], f: u32) {
+        if !self.has(p) {
+            let v = p.default_value();
+            self.set(p, f, [v[0] + d[0], v[1] + d[1]], Interp::Linear);
+            return;
+        }
+        for k in self.map_mut(p).values_mut() {
+            k.v = [k.v[0] + d[0], k.v[1] + d[1]];
+        }
+    }
+
+    /// Cambia el punto de anclaje a `new` (el valor en el cuadro `f`) y compensa la posición para que en ese cuadro la
+    /// capa se vea igual. Las dos pistas se desplazan enteras, así que se conserva la forma de su animación: con giro y
+    /// escala fijos la capa se ve igual en todos los cuadros; si están animados, los demás cuadros pasan a girar y
+    /// escalar alrededor del nuevo punto.
+    pub fn move_anchor(&mut self, f: u32, new: [f32; 2]) {
+        let k = self.eval(f);
+        let d = [new[0] - k.ax, new[1] - k.ay];
+        if d == [0.0, 0.0] {
+            return;
+        }
+        // Lo que habría movido la capa el cambio de pivote: R·s·d − d.
+        let (sn, cs) = k.r.to_radians().sin_cos();
+        let (x, y) = (d[0] * k.s, d[1] * k.s);
+        let comp = [x * cs - y * sn - d[0], x * sn + y * cs - d[1]];
+        self.offset(Prop::Anchor, d, f);
+        if comp != [0.0, 0.0] {
+            self.offset(Prop::Position, comp, f);
+        }
+    }
+
     /// Quita las claves de todas las propiedades en el cuadro `f`. Devuelve true si había alguna.
     pub fn remove_at(&mut self, f: u32) -> bool {
         let mut any = false;

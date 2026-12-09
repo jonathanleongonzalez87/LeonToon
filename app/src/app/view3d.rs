@@ -404,7 +404,8 @@ impl LeonApp {
             let ls = if l.is3d { (CAM_DIST + z) / CAM_DIST } else { 1.0 };
             // La transformación incluye la de sus madres y la de sus colecciones.
             let t = self.project.effective_at(*i, f);
-            let c = (pw / 2.0 + t.x, ph / 2.0 + t.y);
+            let [cx, cy] = t.center(pw, ph);
+            let c = (cx, cy);
             if l.kind == LayerKind::Null {
                 let q = v.p(c.0, c.1, z).0;
                 let col = if sel { ACCENT } else { Color32::from_rgb(0xb7, 0xa2, 0xe6) };
@@ -514,8 +515,8 @@ impl LeonApp {
         self.giz = None;
         let l = &self.project.layers[self.cl];
         if (l.is3d || l.kind == LayerKind::Camera) && !(v.cam_view && l.kind == LayerKind::Camera) {
-            let t = l.transform_at(f);
-            let base = (pw / 2.0 + t.x, ph / 2.0 + t.y, l.z_at(f));
+            let [cx, cy] = l.transform_at(f).center(pw, ph);
+            let base = (cx, cy, l.z_at(f));
             let len = 150.0;
             let o = v.p(base.0, base.1, base.2).0;
             let ends = [(AX_RED, [len, 0.0, 0.0]), (AX_GREEN, [0.0, 0.0, len * 2.4]), (AX_BLUE, [0.0, -len, 0.0])];
