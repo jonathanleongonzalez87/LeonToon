@@ -320,7 +320,7 @@ impl LeonApp {
             let inner = (0..n).filter(|&d| self.project.layers[d].kind == LayerKind::Collection && self.project.ancestors(d).contains(&ci)).map(|d| self.project.depth_of(d) - base).max().unwrap_or(0) as f32;
             let (mxy, mz) = (40.0 + 28.0 * inner, 70.0 + 50.0 * inner);
             let (z0, z1) = (zmin - mz, zmax + mz);
-            let tg = self.project.effective_at(ci, f);
+            let tg = self.project.effective_flat_at(ci, f);
             let pt = |x: f32, y: f32, z: f32| {
                 let q = tg.apply(pw, ph, [x, y]);
                 v.p(q[0], q[1], z).0
@@ -401,9 +401,9 @@ impl LeonApp {
             let l = &self.project.layers[*i];
             let sel = *i == self.cl;
             let z = l.z_at(f);
-            let ls = if l.is3d { (CAM_DIST + z) / CAM_DIST } else { 1.0 };
+            let ls = 1.0_f32;
             // La transformación incluye la de sus madres y la de sus colecciones.
-            let t = self.project.effective_at(*i, f);
+            let t = self.project.effective_flat_at(*i, f);
             let [cx, cy] = t.center(pw, ph);
             let c = (cx, cy);
             if l.kind == LayerKind::Null {

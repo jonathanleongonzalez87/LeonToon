@@ -1481,9 +1481,6 @@ impl Project {
         }
     }
 
-    pub fn effective_at(&self, li: usize, f: u32) -> XKey {
-        self.effective_inner(li, f, 0)
-    }
 
     /// Dónde cae en la escena el punto de anclaje de la capa li en el cuadro f (con sus madres y colecciones).
     pub fn pivot_at(&self, li: usize, f: u32) -> [f32; 2] {
@@ -1497,6 +1494,38 @@ impl Project {
         let (w, h) = (self.width as f32, self.height as f32);
         let p = self.effective_at(li, f).invert(w, h, to);
         self.layers[li].tracks.move_anchor(f, [p[0] - w / 2.0, p[1] - h / 2.0]);
+    }
+
+    /// Profundidad de la cámara en el cuadro f (la de la primera capa de cámara visible; sin ella, la distancia por defecto).
+    pub fn camera_z_at(&self, f: u32) -> f32 {
+        self.layers.iter().find(|l| l.kind == LayerKind::Camera && l.visible).map_or(-CAM_DIST, |c| c.depth_at(f))
+    }
+
+    /// Escala de perspectiva de la capa li en el cuadro f: 1 para las 2D y las que están a la distancia por defecto; más
+    /// chica cuanto más lejos de la cámara, más grande cuanto más cerca.
+    pub fn perspective_at(&self, li: usize, f: u32) -> f32 {
+        let l = &self.layers[li];
+        if !l.is3d || l.kind == LayerKind::Camera {
+            return 1.0;
+        }
+        CAM_DIST / (l.z_at(f) - self.camera_z_at(f)).max(40.0)
+    }
+
+    /// Transformación con la que se ve la capa li en el cuadro f: la de `effective_flat_at` más la perspectiva de su
+    /// profundidad. Es la del visor 2D, la exportación y la edición.
+    pub fn effective_at(&self, li: usize, f: u32) -> XKey {
+        let t = self.effective_flat_at(li, f);
+        let k = self.perspective_at(li, f);
+        if k == 1.0 {
+            return t;
+        }
+        let (w, h) = (self.width as f32, self.height as f32);
+        t.compose(&XKey { s: k, ..XKey::default() }, w, h)
+    }
+
+    /// Como `effective_at` pero sin perspectiva: dónde está la capa en el espacio 3D (la vista 3D proyecta ella misma).
+    pub fn effective_flat_at(&self, li: usize, f: u32) -> XKey {
+        self.effective_inner(li, f, 0)
     }
 
     fn effective_inner(&self, li: usize, f: u32, depth: u8) -> XKey {
@@ -2567,6 +2596,29 @@ mod tests {
         // Se guarda con la capa.
         let back: Layer = serde_json::from_str(&serde_json::to_string(&p.layers[0]).unwrap()).unwrap();
         assert_eq!(back.tracks, p.layers[0].tracks);
+    }
+
+    /// Perspectiva real (Issue #209): más lejos de la cámara se ve más chica, más cerca más grande; las 2D no cambian.
+    #[test]
+    fn la_perspectiva_achica_lo_lejano_y_agranda_lo_cercano() {
+        let mut p = Project::demo();
+        p.layers.clear();
+        for z in [0.0, 2400.0, -1200.0] {
+            let mut l = Layer::new("capa");
+            l.is3d = true;
+            l.depth = z;
+            p.layers.push(l);
+        }
+        p.layers.push(Layer::new("plana"));
+        assert!((p.effective_at(0, 0).s - 1.0).abs() < 1e-4, "a la distancia por defecto no cambia");
+        assert!((p.effective_at(1, 0).s - 0.5).abs() < 1e-4, "al doble de distancia, la mitad");
+        assert!((p.effective_at(2, 0).s - 2.0).abs() < 1e-4, "a la mitad de distancia, el doble");
+        assert_eq!(p.effective_at(3, 0).s, 1.0, "las 2D no cambian");
+        assert_eq!(p.effective_flat_at(1, 0).s, 1.0, "sin perspectiva, para la vista 3D");
+        // Animar Z cambia el tamaño cuadro a cuadro; mover la cámara también.
+        p.layers[0].tracks.set(Prop::Depth, 0, [0.0, 0.0], Interp::Linear);
+        p.layers[0].tracks.set(Prop::Depth, 10, [2400.0, 0.0], Interp::Linear);
+        assert!(p.effective_at(0, 10).s < p.effective_at(0, 0).s);
     }
 
     #[test]
