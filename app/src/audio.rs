@@ -639,15 +639,27 @@ pub struct Meter {
     pub level: [f32; 2],
     /// El máximo desde el último borrado.
     pub maxp: [f32; 2],
+    /// Nivel de los pasados de 0 dBFS que cuentan como sobrecarga (lineal): sigue la misma cola que `level`.
+    over: [f32; 2],
+    /// Potencia media (amplitud al cuadrado) de lo que suena, con la integración de `RMS_TAU`: el volumen, no el pico.
+    pow: [f32; 2],
+    /// Cuántas muestras seguidas llevan sobre 0 dBFS al terminar la última lectura.
+    run: [u32; 2],
 }
 
 impl Meter {
     /// Cuánto tarda en caer el nivel mostrado (constante de tiempo): lo justo para seguirlo a la vista sin esconder los golpes.
     pub const RELEASE: f32 = 0.07;
+    /// Constante de tiempo de la integración del volumen (RMS): la aguja sigue el nivel medio, no cada pico.
+    pub const RMS_TAU: f32 = 0.1;
     /// Por debajo de esto (−50 dBFS) se considera silencio.
     pub const SILENCE: f32 = 0.003_162_3;
     /// A partir de aquí (−3 dBFS) el piloto pasa a amarillo.
     pub const WARN: f32 = 0.707_9;
+    /// El rojo pide sobrepasar 0 dBFS durante al menos estas muestras seguidas...
+    pub const OVER_RUN: u32 = 3;
+    /// ...o pasarse en una sola muestra por más de 0,5 dB (+0,5 dBFS).
+    pub const OVER_HARD: f32 = 1.059_25;
 
     /// Lee las muestras estéreo `from..to` (en cuadros) de la mezcla, que acaban de sonar.
     pub fn feed(&mut self, mix: &[f32], from: usize, to: usize, rate: u32) {
@@ -658,8 +670,20 @@ impl Meter {
         }
         let dt = (to - from) as f32 / rate.max(1) as f32;
         for ch in 0..2 {
-            let pk = (from..to).fold(0.0f32, |x, i| x.max(mix[i * 2 + ch].abs()));
+            let (mut pk, mut over, mut sq) = (0.0f32, 0.0f32, 0.0f32);
+            for i in from..to {
+                let v = mix[i * 2 + ch].abs();
+                pk = pk.max(v);
+                sq += v * v;
+                self.run[ch] = if v > 1.0 { self.run[ch] + 1 } else { 0 };
+                if v >= Self::OVER_HARD || self.run[ch] >= Self::OVER_RUN {
+                    over = over.max(v);
+                }
+            }
             self.follow(ch, pk, dt);
+            let a = 1.0 - (-dt / Self::RMS_TAU).exp();
+            self.pow[ch] += (sq / (to - from) as f32 - self.pow[ch]) * a;
+            self.over[ch] = over.max(self.over[ch] * (-dt / Self::RELEASE).exp());
         }
     }
 
@@ -672,10 +696,23 @@ impl Meter {
         self.maxp[ch] = self.maxp[ch].max(pk);
     }
 
+    fn decay_over(&mut self, ch: usize, dt: f32) {
+        self.over[ch] *= (-dt / Self::RELEASE).exp();
+        if self.over[ch] < 1e-5 {
+            self.over[ch] = 0.0;
+        }
+    }
+
     /// Sin sonido: el nivel cae a cero (el máximo se conserva).
     pub fn idle(&mut self, dt: f32) {
         for ch in 0..2 {
             self.follow(ch, 0.0, dt);
+            self.decay_over(ch, dt);
+            self.pow[ch] *= (-dt / Self::RMS_TAU).exp();
+            if self.pow[ch] < 1e-10 {
+                self.pow[ch] = 0.0;
+            }
+            self.run[ch] = 0;
         }
     }
 
@@ -684,9 +721,10 @@ impl Meter {
         self.maxp = self.level;
     }
 
-    /// Rojo al pasar de 0 dBFS, amarillo desde −3 dBFS, verde con señal (desde −50 dBFS) y apagado en silencio.
+    /// Rojo con una sobrecarga real (varias muestras seguidas sobre 0 dBFS, o una que pasa de +0,5 dBFS; una muestra
+    /// suelta apenas sobre 0 no cuenta), amarillo desde −3 dBFS, verde con señal (desde −50 dBFS) y apagado en silencio.
     pub fn lamp(&self, ch: usize) -> Lamp {
-        if self.level[ch] > 1.0 {
+        if self.over[ch] > 1.0 {
             Lamp::Red
         } else if self.level[ch] >= Self::WARN {
             Lamp::Yellow
@@ -715,9 +753,19 @@ impl Meter {
         Self::db(self.maxp[ch])
     }
 
-    /// La lectura de la aguja en dBFS: el mismo nivel exacto que el número (de −21 en reposo a +6 al tope de la escala).
+    /// El volumen (RMS, integrado) en lineal, 1.0 = 0 dBFS.
+    pub fn rms(&self, ch: usize) -> f32 {
+        self.pow[ch].sqrt()
+    }
+
+    /// El volumen en dBFS (RMS): lo que marca la aguja y el número principal, como un medidor de volumen y no de picos.
+    pub fn rms_db(&self, ch: usize) -> f32 {
+        Self::db(self.rms(ch))
+    }
+
+    /// La lectura de la aguja en dBFS: el volumen (RMS) de la mezcla (de −21 en reposo a +6 al tope de la escala).
     pub fn needle_db(&self, ch: usize) -> f32 {
-        self.level_db(ch).clamp(-21.0, 6.0)
+        self.rms_db(ch).clamp(-21.0, 6.0)
     }
 
     /// Qué tan encendido está el piloto, de 0 a 1: crece con el nivel (de −50 a +3 dBFS).
@@ -725,13 +773,13 @@ impl Meter {
         ((self.level_db(ch) + 50.0) / 53.0).clamp(0.0, 1.0)
     }
 
-    /// El nivel actual en porcentaje de la escala completa (100 % = 0 dBFS).
+    /// El volumen actual (RMS) en porcentaje de la escala completa (100 % = 0 dBFS).
     pub fn percent(&self, ch: usize) -> f32 {
-        self.level[ch] * 100.0
+        self.rms(ch) * 100.0
     }
 
     pub fn is_moving(&self) -> bool {
-        (0..2).any(|c| self.level[c] > 0.0)
+        (0..2).any(|c| self.level[c] > 0.0 || self.pow[c] > 0.0)
     }
 }
 /// Todo el estado de audio de la aplicación.
@@ -1100,20 +1148,54 @@ mod tests {
         // Sonido normal: verde, y la aguja marca de inmediato el nivel exacto, el mismo que el número: −12 dBFS, el 25 %.
         m.feed(&tone(0.25, 100), 0, 100, rate);
         assert_eq!(m.lamp(0), Lamp::Green);
-        assert!((m.needle_db(0) - 20.0 * 0.25f32.log10()).abs() < 0.05 && (m.needle_db(0) - m.level_db(0)).abs() < 1e-4);
-        assert!((m.percent(0) - 25.0).abs() < 0.1);
+        assert!((m.level_db(0) - 20.0 * 0.25f32.log10()).abs() < 0.05, "el pico sigue siendo exacto");
+        for _ in 0..30 {
+            m.feed(&tone(0.25, 100), 0, 100, rate);
+        }
+        assert!((m.needle_db(0) - 20.0 * 0.25f32.log10()).abs() < 0.1, "con un nivel constante la aguja marca ese nivel: {}", m.needle_db(0));
+        assert!((m.percent(0) - 25.0).abs() < 0.5);
         // Dinámicas: un golpe fuerte sube la aguja de golpe y, en cuanto vuelve lo suave, baja a ese nivel.
         m.feed(&tone(0.9, 20), 0, 20, rate);
-        assert!(m.needle_db(0) > -1.0, "el golpe se ve al instante");
+        assert!(m.level_db(0) > -1.0, "el pico del golpe se ve al instante");
         for _ in 0..8 {
             m.feed(&tone(0.1, 100), 0, 100, rate);
         }
-        assert!((m.needle_db(0) + 20.0).abs() < 0.5, "vuelve al nivel suave: {}", m.needle_db(0));
+        assert!((m.level_db(0) + 20.0).abs() < 0.5, "el pico vuelve al nivel suave: {}", m.level_db(0));
         // Amarillo desde −3 dBFS; rojo solo por encima de 0 dBFS.
         m.feed(&tone(0.85, 100), 0, 100, rate);
         assert_eq!(m.lamp(1), Lamp::Yellow);
         m.feed(&tone(0.999, 100), 0, 100, rate);
         assert_eq!(m.lamp(1), Lamp::Yellow);
+        // Una sola muestra apenas sobre 0 dBFS (+0,2 dB) no pone el rojo; dos tampoco; tres seguidas sí.
+        let mut one = vec![0.5f32; 200];
+        one[2 * 10] = 1.02;
+        m.feed(&one, 0, 100, rate);
+        assert_ne!(m.lamp(0), Lamp::Red, "una muestra suelta sobre 0 dBFS");
+        let mut m2 = Meter::default();
+        let mut run = vec![0.5f32; 200];
+        run[2 * 10] = 1.02;
+        run[2 * 11] = 1.02;
+        m2.feed(&run, 0, 100, rate);
+        assert_ne!(m2.lamp(0), Lamp::Red, "dos muestras seguidas");
+        run[2 * 12] = 1.02;
+        m2.feed(&run, 0, 100, rate);
+        assert_eq!(m2.lamp(0), Lamp::Red, "tres muestras seguidas");
+        // Una muestra que pasa de +0,5 dB pone el rojo sola.
+        let mut m3 = Meter::default();
+        let mut hard = vec![0.5f32; 200];
+        hard[2 * 10] = 1.08;
+        m3.feed(&hard, 0, 100, rate);
+        assert_eq!(m3.lamp(0), Lamp::Red, "más de 0,5 dB de exceso");
+        // Las muestras seguidas también cuentan si caen justo en el corte entre dos lecturas.
+        let mut m4 = Meter::default();
+        let mut cut = vec![0.5f32; 200];
+        cut[2 * 98] = 1.02;
+        cut[2 * 99] = 1.02;
+        m4.feed(&cut, 0, 100, rate);
+        let mut next = vec![0.5f32; 200];
+        next[0] = 1.02;
+        m4.feed(&next, 0, 100, rate);
+        assert_eq!(m4.lamp(0), Lamp::Red, "la racha cruza dos lecturas");
         m.feed(&tone(1.4, 100), 0, 100, rate);
         assert_eq!(m.lamp(1), Lamp::Red);
         // El nivel cae con una cola corta y el piloto lo sigue; el máximo se queda hasta que un clic lo borra.
@@ -1154,5 +1236,25 @@ mod tests {
         let out = d.join("over.wav");
         write_wav(&out, rate, &m).unwrap();
         let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn la_aguja_marca_el_volumen_rms_y_no_el_pico() {
+        let rate = 48_000;
+        // Un seno de amplitud 0,5 (pico −6 dBFS) tiene un volumen RMS de −9 dBFS.
+        let sine: Vec<f32> = (0..rate as usize).flat_map(|i| { let v = 0.5 * (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin(); [v, v] }).collect();
+        let mut m = Meter::default();
+        for k in 0..30 {
+            let a = k * 1600;
+            m.feed(&sine, a, a + 1600, rate);
+        }
+        assert!((m.level_db(0) + 6.0).abs() < 0.3, "pico: {}", m.level_db(0));
+        assert!((m.rms_db(0) + 9.0).abs() < 0.3, "volumen: {}", m.rms_db(0));
+        assert!((m.needle_db(0) - m.rms_db(0)).abs() < 1e-4, "la aguja lee el volumen");
+        // Sin sonido el volumen cae a cero.
+        for _ in 0..40 {
+            m.idle(0.1);
+        }
+        assert_eq!(m.needle_db(0), -21.0);
+        assert!(!m.is_moving());
     }
 }
