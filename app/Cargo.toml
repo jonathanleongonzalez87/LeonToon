@@ -26,6 +26,9 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 
 [profile.dev]
 opt-level = 1
+# Sin información de depuración ni compilación incremental: el directorio target pesa mucho menos (el debug llegó a 10 GB).
+debug = 0
+incremental = false
 
 [profile.dev.package."*"]
 opt-level = 2

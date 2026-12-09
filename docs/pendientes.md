@@ -6,7 +6,7 @@ Hecho en 0.5.0: pegar imágenes y selección de píxeles (mover, escalar, girar)
 
 ## Siguiente
 1. **VU de audio (#159)**: que el rojo exija varias muestras seguidas sobre 0 dBFS (o más de 0,5 dB de exceso) en vez de una sola; rango del deslizador de ganancia a −24…+12 dB.
-2. **Compilación**: en `[profile.dev]` de `app/Cargo.toml` poner `debug = 0` e `incremental = false`, y mover `target` fuera de OneDrive con `build.target-dir` en `app/.cargo/config.toml` (el debug de 10 GB ya se borró; a C: le quedaban 3 GB libres).
+2. ~~Compilación~~ hecho: `debug = 0` e `incremental = false` en `[profile.dev]` (el debug pasó de ~10 GB a ~750 MB). `target` va a `C:/cargo-target/leontoon` con un `.cargo/config.toml` local en la carpeta `V2` (fuera del repositorio, para no romper el CI ni a otras personas); el .exe queda en `C:\cargo-target\leontoonelease\leontoon.exe`. `app/target` (~5,9 GB) ya no se usa y se puede borrar.
 3. **Video M8c–M8e**: importar video al montaje (ver `docs/decodificadores-video-audio.md`).
 4. Limpieza opcional: `tools/prueba-webcam/target` (~225 MB), `app/shots`, `git gc`, carpeta vacía `app/src_backup_2026-11-19`.
 
