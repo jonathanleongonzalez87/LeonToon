@@ -253,7 +253,7 @@ fn v6_file_maps_shape_dynamics_scatter_transfer_and_color() {
     assert_eq!(b.tip.as_ref().unwrap().data, tip.data);
     let (s, p) = (&b.setup, &b.setup.params);
     assert!(p.use_tip_image);
-    assert_eq!(s.size, 80.0);
+    assert_eq!(s.size, crate::abr::IMPORT_MAX_SIZE, "el archivo dice 80 px: se importa a 40 px");
     assert_eq!(p.spacing, 12.0);
     assert_eq!(p.angle, 15.0);
     assert!((p.roundness - 0.6).abs() < 1e-6);
@@ -517,7 +517,7 @@ fn real_photoshop_file_is_read_with_its_tips_and_parameters() {
     let b = &abr.brushes[0];
     assert_eq!(b.name, "Kyle's Real Watercolor - Bleeding Edges");
     let (s, q) = (&b.setup, &b.setup.params);
-    assert_eq!(s.size, crate::abr::IMPORT_MAX_SIZE, "el archivo dice 125 px: se importa a 100 px");
+    assert_eq!(s.size, crate::abr::IMPORT_MAX_SIZE, "el archivo dice 125 px: se importa a 40 px");
     assert_eq!(q.spacing, 1.0);
     assert!((q.flow - 0.58).abs() < 1e-6);
     assert!(q.use_tip_image);
@@ -542,7 +542,7 @@ fn real_photoshop_file_is_read_with_its_tips_and_parameters() {
             assert!(t.data.iter().any(|v| *v > 0), "{}: forma vacía", b.name);
         }
     }
-    // Hay pinceles con dispersión grande (553 %); los diámetros de más de 100 px (hasta 430) se importan a 100 px.
+    // Hay pinceles con dispersión grande (553 %); los diámetros de más de 40 px (hasta 430) se importan a 40 px.
     assert!(abr.brushes.iter().any(|b| b.setup.params.scatter > 5.0));
     assert!(abr.brushes.iter().all(|b| b.setup.size <= crate::abr::IMPORT_MAX_SIZE));
     assert!(abr.brushes.iter().any(|b| b.setup.size == crate::abr::IMPORT_MAX_SIZE));

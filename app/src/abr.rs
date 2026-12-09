@@ -28,7 +28,7 @@ const MAX_TIP_SIDE: u32 = 2048;
 const MAX_PRESETS: usize = 5000;
 /// Tamaño máximo con el que se importa un pincel. Photoshop guarda los pinceles de forma con el tamaño de su imagen (cientos de píxeles),
 /// que en LeonToon sería enorme al elegirlos: se reduce a este y el tamaño se ajusta en el panel.
-pub const IMPORT_MAX_SIZE: f32 = 100.0;
+pub const IMPORT_MAX_SIZE: f32 = 40.0;
 /// Tope de bytes que se leen de una sección (contra archivos que mienten sobre su largo).
 const MAX_SECTION: u64 = 512 * 1024 * 1024;
 
