@@ -469,17 +469,52 @@ pub struct XKey {
     /// Profundidad animada (eje Z): se suma a la profundidad de la capa 3D. Las capas 2D la ignoran.
     #[serde(default)]
     pub dz: f32,
+    /// Lo que solo tienen las capas 3D y la cámara (anclaje Z, escala Y/Z, orientación, rotaciones X/Y, punto de interés).
+    #[serde(default, skip_serializing_if = "Space3::is_default")]
+    pub sp: Space3,
+}
+
+/// Propiedades 3D de una transformación (ver docs/planes/propiedades-3d-camara.md). Las capas 2D las dejan en su valor por defecto.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Space3 {
+    /// Anclaje Z.
+    pub az: f32,
+    /// Escala Y y Z como proporción de la escala X (1 = uniforme).
+    pub ky: f32,
+    pub kz: f32,
+    /// Rotación X e Y (grados).
+    pub rx: f32,
+    pub ry: f32,
+    /// Orientación X, Y y Z (grados).
+    pub ox: f32,
+    pub oy: f32,
+    pub oz: f32,
+    /// Punto de interés de la cámara de dos nodos.
+    pub poi: [f32; 3],
+}
+
+impl Default for Space3 {
+    fn default() -> Self {
+        Space3 { az: 0.0, ky: 1.0, kz: 1.0, rx: 0.0, ry: 0.0, ox: 0.0, oy: 0.0, oz: 0.0, poi: [0.0; 3] }
+    }
+}
+
+impl Space3 {
+    pub fn is_default(&self) -> bool {
+        *self == Space3::default()
+    }
 }
 
 impl Default for XKey {
     fn default() -> Self {
-        XKey { x: 0.0, y: 0.0, r: 0.0, s: 1.0, o: 1.0, i: Interp::Linear, ax: 0.0, ay: 0.0, dz: 0.0 }
+        XKey { x: 0.0, y: 0.0, r: 0.0, s: 1.0, o: 1.0, i: Interp::Linear, ax: 0.0, ay: 0.0, dz: 0.0, sp: Space3::default() }
     }
 }
 
 impl XKey {
     pub fn is_identity(&self) -> bool {
-        self.x == 0.0 && self.y == 0.0 && self.r == 0.0 && self.s == 1.0 && self.o == 1.0 && self.ax == 0.0 && self.ay == 0.0 && self.dz == 0.0
+        self.x == 0.0 && self.y == 0.0 && self.r == 0.0 && self.s == 1.0 && self.o == 1.0 && self.ax == 0.0 && self.ay == 0.0 && self.dz == 0.0 && self.sp.is_default()
     }
     /// Punto del dibujo → punto de la escena (giro y escala alrededor del punto de anclaje, que por defecto es el centro de la cámara).
     pub fn apply(&self, w: f32, h: f32, p: [f32; 2]) -> [f32; 2] {
@@ -495,8 +530,13 @@ impl XKey {
     /// La transformación de una capa hija dentro de su madre: primero la de la hija y después la de la madre. Es otra
     /// transformación del mismo tipo (con el anclaje en el centro de la cámara), así que todo lo que usa XKey sirve igual.
     pub fn compose(&self, parent: &XKey, w: f32, h: f32) -> XKey {
+        // Con inclinación 3D la capa gira alrededor de su anclaje (no solo en el plano): se conserva el anclaje y se mueve la posición.
+        if !self.sp.is_default() {
+            let c = parent.apply(w, h, [w / 2.0 + self.ax + self.x, h / 2.0 + self.ay + self.y]);
+            return XKey { x: c[0] - w / 2.0 - self.ax, y: c[1] - h / 2.0 - self.ay, r: self.r + parent.r, s: self.s * parent.s, o: self.o, i: self.i, ax: self.ax, ay: self.ay, dz: self.dz + parent.dz, sp: self.sp };
+        }
         let c = parent.apply(w, h, self.apply(w, h, [w / 2.0, h / 2.0]));
-        XKey { x: c[0] - w / 2.0, y: c[1] - h / 2.0, r: self.r + parent.r, s: self.s * parent.s, o: self.o, i: self.i, ax: 0.0, ay: 0.0, dz: self.dz + parent.dz }
+        XKey { x: c[0] - w / 2.0, y: c[1] - h / 2.0, r: self.r + parent.r, s: self.s * parent.s, o: self.o, i: self.i, ax: 0.0, ay: 0.0, dz: self.dz + parent.dz, sp: self.sp }
     }
 
     /// Punto de la escena → punto del dibujo (lo contrario de `apply`).
@@ -1515,12 +1555,21 @@ impl Project {
     /// profundidad. Es la del visor 2D, la exportación y la edición.
     pub fn effective_at(&self, li: usize, f: u32) -> XKey {
         let t = self.effective_flat_at(li, f);
-        let k = self.perspective_at(li, f);
-        if k == 1.0 {
+        let l = &self.layers[li];
+        if !l.is3d || l.kind == LayerKind::Camera {
             return t;
         }
+        // La cámara (su posición X/Y y su giro) mueve y gira lo que ve; la perspectiva lo achica o agranda según la distancia.
+        let k = self.perspective_at(li, f);
+        let cam = self.layers.iter().find(|c| c.kind == LayerKind::Camera && c.visible).map(|c| c.transform_at(f)).unwrap_or_default();
+        if k == 1.0 && cam.x == 0.0 && cam.y == 0.0 && cam.r == 0.0 {
+            return t;
+        }
+        let (sn, cs) = (-cam.r).to_radians().sin_cos();
+        let (px, py) = (-cam.x * k, -cam.y * k);
+        let view = XKey { s: k, r: -cam.r, x: px * cs - py * sn, y: px * sn + py * cs, ..XKey::default() };
         let (w, h) = (self.width as f32, self.height as f32);
-        t.compose(&XKey { s: k, ..XKey::default() }, w, h)
+        t.compose(&view, w, h)
     }
 
     /// Como `effective_at` pero sin perspectiva: dónde está la capa en el espacio 3D (la vista 3D proyecta ella misma).
@@ -1530,14 +1579,15 @@ impl Project {
 
     fn effective_inner(&self, li: usize, f: u32, depth: u8) -> XKey {
         let (w, h) = (self.width as f32, self.height as f32);
-        let mut t = self.layers[li].transform_at(f);
+        // Sin inclinación 3D, la orientación Z es un giro más (ver `XKey::folded`).
+        let mut t = self.layers[li].transform_at(f).folded();
         let mut cur = li;
         for _ in 0..16 {
             let Some(pi) = self.layers[cur].parent.and_then(|u| self.index_of_uid(u)) else { break };
             if pi == li {
                 break;
             }
-            t = t.compose(&self.layers[pi].transform_at(f), w, h);
+            t = t.compose(&self.layers[pi].transform_at(f).folded(), w, h);
             cur = pi;
         }
         // Una capa de una colección se mueve con ella, y la colección con la suya, a cualquier profundidad.
@@ -2621,6 +2671,35 @@ mod tests {
         assert!(p.effective_at(0, 10).s < p.effective_at(0, 0).s);
     }
 
+    /// La cámara (Issue #208): su posición X/Y desplaza lo que ve (más las capas cercanas que las lejanas) y su giro lo gira.
+    #[test]
+    fn la_camara_mueve_y_gira_lo_que_ve_pero_no_las_capas_2d() {
+        let mut p = Project::demo();
+        p.layers.clear();
+        let mut near = Layer::new("cerca");
+        near.is3d = true;
+        near.depth = -1200.0;
+        let mut far = Layer::new("lejos");
+        far.is3d = true;
+        far.depth = 2400.0;
+        let flat = Layer::new("plana");
+        let mut cam = Layer::new("Cámara");
+        cam.kind = LayerKind::Camera;
+        cam.is3d = true;
+        cam.depth = -CAM_DIST;
+        cam.tracks.set_all(0, &XKey { x: 100.0, ..XKey::default() });
+        p.layers.extend([near, far, flat, cam]);
+        let (w, h) = (p.width as f32, p.height as f32);
+        let at = |i: usize| p.effective_at(i, 0).apply(w, h, [w / 2.0, h / 2.0])[0] - w / 2.0;
+        assert!((at(0) + 200.0).abs() < 0.01, "cerca (x2): la cámara va a la derecha y la capa se corre el doble: {}", at(0));
+        assert!((at(1) + 50.0).abs() < 0.01, "lejos (x0.5): se corre la mitad: {}", at(1));
+        assert!(at(2).abs() < 0.01, "las 2D no se mueven");
+        // Giro de la cámara: gira lo que ve alrededor del centro.
+        p.layers[3].tracks.set_all(0, &XKey { r: 90.0, ..XKey::default() });
+        assert!((p.effective_at(0, 0).r + 90.0).abs() < 0.01);
+        assert_eq!(p.effective_at(2, 0).r, 0.0);
+    }
+
     #[test]
     fn el_punto_de_anclaje_mueve_el_centro_de_giro_y_se_puede_invertir() {
         let mut k = XKey { r: 90.0, ..XKey::default() };
@@ -3193,6 +3272,39 @@ mod tests {
         d.strokes.push(Stroke { kind: ShapeKind::Line, points: vec![[0.0, 0.0], [100.0, 0.0]], color: [0, 0, 0, 255], width: 2.0, closed: false, fill: None, pressure: Vec::new(), style: None, original: None, nodes: None });
         assert!(d.erase([50.0, 0.0], 5.0));
         assert_eq!(d.strokes.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod space3_tests {
+    use super::*;
+
+    #[test]
+    fn una_transformacion_vieja_se_lee_sin_propiedades_3d_y_no_las_escribe() {
+        let k: XKey = serde_json::from_str(r#"{"x":1.0,"y":2.0,"r":3.0,"s":1.0,"o":1.0}"#).unwrap();
+        assert!(k.sp.is_default() && k.is_identity() == false);
+        assert!(!serde_json::to_string(&k).unwrap().contains("sp"));
+        let mut t = k;
+        t.sp.ry = 20.0;
+        assert!(!t.is_identity() && serde_json::to_string(&t).unwrap().contains("\"sp\""));
+    }
+
+    #[test]
+    fn un_hijo_inclinado_conserva_su_anclaje_y_cae_donde_lo_lleva_su_madre() {
+        let child = XKey { x: 30.0, y: -10.0, r: 20.0, ax: 40.0, ay: 15.0, sp: Space3 { ry: 30.0, ..Space3::default() }, ..XKey::default() };
+        let parent = XKey { x: -50.0, y: 40.0, r: -35.0, s: 0.8, ..XKey::default() };
+        let c = child.compose(&parent, 400.0, 200.0);
+        assert_eq!((c.ax, c.ay, c.sp.ry), (40.0, 15.0, 30.0));
+        // El punto del anclaje cae donde la madre lleva el del hijo.
+        let want = parent.apply(400.0, 200.0, child.apply(400.0, 200.0, [240.0, 115.0]));
+        let got = c.apply(400.0, 200.0, [240.0, 115.0]);
+        assert!((want[0] - got[0]).abs() < 1e-3 && (want[1] - got[1]).abs() < 1e-3);
+        // Y el resto del plano (sin inclinar) sigue siendo la misma transformación afín.
+        let flat = XKey { sp: Space3::default(), ..child };
+        let (a, b) = (flat.compose(&parent, 400.0, 200.0), XKey { sp: Space3::default(), ..c });
+        let p = [7.0, 99.0];
+        let (pa, pb) = (a.apply(400.0, 200.0, p), b.apply(400.0, 200.0, p));
+        assert!((pa[0] - pb[0]).abs() < 1e-2 && (pa[1] - pb[1]).abs() < 1e-2);
     }
 }
 

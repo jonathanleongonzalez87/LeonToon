@@ -241,7 +241,7 @@ impl LeonApp {
         let any_solo = self.project.layers.iter().any(|l| l.solo);
         // Con algún modo de fusión, la escena se compone con el mismo motor que la exportación (el visor no sabe fusionar):
         // se muestra ya compuesta, sin papel cebolla, y solo se dibuja encima el trazo en curso.
-        let blended = self.project.has_blend_at(f);
+        let blended = self.project.has_blend_at(f) || self.project.has_tilt_at(f);
         if blended {
             let scale = (z * painter.ctx().pixels_per_point()).clamp(0.05, 3.0);
             if let Some(pm) = crate::render::render_scene_opts(&self.project, f, scale, true) {

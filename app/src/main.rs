@@ -19,6 +19,7 @@ mod vector;
 mod render;
 mod stopmotion;
 mod tcdraw;
+mod space3d;
 mod tracks;
 
 use std::path::PathBuf;
