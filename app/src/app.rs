@@ -311,6 +311,8 @@ pub struct LeonApp {
     sel_node: Option<usize>,
     /// Última presión leída del lápiz (1 si no hay lápiz).
     pen_pressure: f32,
+    /// Presión del lápiz justo antes de levantarlo (la del último punto del trazo).
+    pen_last: f32,
     /// Imágenes cargadas para la punta y para la textura del pincel (nombre, máscara).
     brush_tip_img: Option<brushui::BrushImg>,
     brush_tex_img: Option<brushui::BrushImg>,
@@ -757,6 +759,7 @@ impl LeonApp {
             pen_path: None,
             sel_node: None,
             pen_pressure: 1.0,
+            pen_last: 1.0,
             brush_tip_img: None,
             brush_tex_img: None,
             brush_preset: None,
