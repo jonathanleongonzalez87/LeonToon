@@ -290,6 +290,36 @@ pub(super) fn draw_eye(p: &egui::Painter, r: Rect, on: bool, hover: bool) {
     }
 }
 
+/// Color de los botones de fila que se encienden y apagan.
+fn toggle_color(on: bool, hover: bool) -> Color32 {
+    if on {
+        ACCENT
+    } else if hover {
+        Color32::from_gray(140)
+    } else {
+        Color32::from_gray(80)
+    }
+}
+
+/// Papel cebolla de una capa: tres hojas redondas que se solapan.
+pub(super) fn draw_onion_toggle(p: &egui::Painter, r: Rect, on: bool, hover: bool) {
+    let col = toggle_color(on, hover);
+    for (dx, k) in [(-3.5, 0.45), (0.0, 0.7), (3.5, 1.0)] {
+        p.circle_stroke(r.center() + Vec2::new(dx, 0.0), 4.2, stk(1.2, col.gamma_multiply(k)));
+    }
+}
+
+/// Capa 3D: un cubo.
+pub(super) fn draw_cube_toggle(p: &egui::Painter, r: Rect, on: bool, hover: bool) {
+    let st = stk(1.2, toggle_color(on, hover));
+    let c = r.center();
+    let at = |x: f32, y: f32| c + Vec2::new(x, y);
+    let (top, left, right, mid, bl, br, bottom) = (at(0.0, -7.0), at(-6.0, -3.5), at(6.0, -3.5), at(0.0, 0.0), at(-6.0, 3.5), at(6.0, 3.5), at(0.0, 7.0));
+    for (a, b) in [(top, left), (top, right), (left, mid), (right, mid), (left, bl), (right, br), (mid, bottom), (bl, bottom), (br, bottom)] {
+        p.line_segment([a, b], st);
+    }
+}
+
 pub(super) fn draw_lock(p: &egui::Painter, r: Rect, on: bool, hover: bool) {
     let c = if on {
         ACCENT
