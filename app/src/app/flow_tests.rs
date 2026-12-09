@@ -567,6 +567,7 @@ fn moving_the_anchor_point_keeps_text_and_time_code_layers_in_place() {
         let blank = render::render_frame(&empty, 0, 0.5).unwrap();
         assert!(blank.data() != after.data(), "{kind:?}: la capa debe verse");
     }
+}
 
 /// El papel cebolla de cada capa (Issue #10) viene activado, solo se guarda cuando se desactiva y los proyectos
 /// anteriores se abren con él activado.
