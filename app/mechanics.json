@@ -478,7 +478,7 @@
                    {
                        "name":  "add layer extra kinds",
                        "group":  "add layer",
-                       "value":  "stop motion, collection, audio",
+                       "value":  "stop motion, collection, audio, time code",
                        "source":  "LeonToon code, app/src/app/dialogs.rs",
                        "estimated":  true
                    },
@@ -491,8 +491,9 @@
                    {
                        "name":  "solid layer defaults",
                        "group":  "add layer",
-                       "value":  "#f6efe2 at 40 %",
-                       "source":  "person\u0027s LeonToon UI prototype v0.3 (LeonToon — Prototipo de interfaz v0.3.html), addLayer"
+                       "value":  "active colour, opaque, bottom of the stack",
+                       "source":  "LeonToon code, app/src/app/edit.rs",
+                       "estimated":  true
                    },
                    {
                        "name":  "camera layer depth",
@@ -509,7 +510,7 @@
                    {
                        "name":  "add layer pending kinds",
                        "group":  "add layer",
-                       "value":  "text, light, null",
+                       "value":  "light, null",
                        "source":  "LeonToon code, app/src/model.rs",
                        "estimated":  true
                    },
