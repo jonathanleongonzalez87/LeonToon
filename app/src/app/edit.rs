@@ -526,6 +526,10 @@ impl LeonApp {
             self.say(format!("{}: pendiente.", self.tool.name()));
             return;
         }
+        if self.tool == Tool::Camera {
+            self.camera_begin(scene, shift, command);
+            return;
+        }
         if self.tool == Tool::Picker {
             self.gesture = Some(Gesture::Pick);
             self.pick(scene);
@@ -825,6 +829,10 @@ impl LeonApp {
                 }
                 self.changed = self.project.layers[self.cl].tracks != base;
                 self.gesture = Some(Gesture::Anchor { start, pivot, base });
+            }
+            Some(g @ Gesture::Camera { .. }) => {
+                self.gesture = Some(g);
+                self.camera_continue(scene);
             }
             Some(Gesture::Pick) => {
                 self.pick(scene);
