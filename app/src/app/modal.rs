@@ -397,6 +397,18 @@ pub(super) struct ModalIn {
     pub basis: [Vec2; 3],
 }
 
+/// Toma la pulsación de una tecla de eje: `Some(true)` con Mayús, `Some(false)` sin ella. Se prueba primero con Mayús porque
+/// egui compara «lógicamente» y un patrón sin Mayús también casa con la tecla pulsada con Mayús (así Mayús + eje nunca llegaba).
+fn take_axis_key(ctx: &egui::Context, key: Key) -> Option<bool> {
+    if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key)) {
+        Some(true)
+    } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 impl LeonApp {
     /// ¿La operación en curso es sobre lo elegido (modo edición)?
     pub(super) fn modal_edit(&self) -> bool {
@@ -505,11 +517,9 @@ impl LeonApp {
         let mut msg = None;
         if let Some(s) = self.modal.as_mut() {
             for (key, ax) in [(Key::X, Axis::X), (Key::Y, Axis::Y), (Key::Z, Axis::Z)] {
-                for shift in [false, true] {
-                    if ctx.input_mut(|i| i.consume_key(if shift { Modifiers::SHIFT } else { Modifiers::NONE }, key)) {
-                        if let Err(e) = s.m.press_axis(ax, shift) {
-                            msg = Some(e);
-                        }
+                if let Some(shift) = take_axis_key(ctx, key) {
+                    if let Err(e) = s.m.press_axis(ax, shift) {
+                        msg = Some(e);
                     }
                 }
             }
@@ -945,5 +955,21 @@ mod tests {
         assert!((q[0] - 40.0).abs() < 1e-3 && (q[1] - 40.0).abs() < 1e-3, "{q:?}");
         assert_eq!(map(raster_delta(&Value::Move([3.0, 4.0, 0.0]), c), [0.0, 0.0]), [3.0, 4.0]);
         assert!(is_identity(&Value::Move([0.0; 3])) && !is_identity(&Value::Scale { f: 1.5, axes: [true; 3] }));
+    }
+
+    /// Mayús + eje llega como «excluir» y el eje solo como «bloquear» (Issue #217).
+    #[test]
+    fn mayus_mas_eje_se_distingue_del_eje_solo() {
+        let press = |mods: Modifiers| {
+            let ctx = egui::Context::default();
+            let mut out = None;
+            let mut input = egui::RawInput::default();
+            input.modifiers = mods;
+            input.events.push(egui::Event::Key { key: Key::Z, physical_key: Some(Key::Z), pressed: true, repeat: false, modifiers: mods });
+            let _ = ctx.run(input, |ctx| out = take_axis_key(ctx, Key::Z));
+            out
+        };
+        assert_eq!(press(Modifiers::NONE), Some(false));
+        assert_eq!(press(Modifiers::SHIFT), Some(true));
     }
 }
