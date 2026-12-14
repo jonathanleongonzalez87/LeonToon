@@ -124,7 +124,7 @@ impl LeonApp {
 
     /// Num 9, como en Blender: pasa al lado contrario de la vista (frontal ↔ posterior, derecha ↔ izquierda, superior ↔ inferior;
     /// en la vista de usuario gira medio giro por detrás y vuelve a mirar desde el lado opuesto).
-    fn flip_view_3d(&mut self) {
+    pub(super) fn flip_view_3d(&mut self) {
         match opposite_view(self.v3) {
             Some(v) => self.set_v3(v),
             None if self.v3 == 0 => self.say("La vista de cámara no tiene lado contrario"),

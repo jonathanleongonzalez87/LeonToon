@@ -141,7 +141,7 @@ descomprímelo y abre `LeonToon.exe`. Como el programa aún no está firmado, Wi
 pulsa «Más información» y luego «Ejecutar de todos modos».
 
 Al abrirlo, **F1** muestra la guía rápida. Atajos principales: **V** Selección, **L** Lápiz vectorial, **P** Pluma,
-**B** Pincel, **T** barra de herramientas, **N** barra lateral, **Mayús+A** agregar capa.
+**B** Pincel, **T** barra de herramientas, **N** barra lateral, **Mayús+A** agregar capa, **F3** buscador de comandos (escribes y eliges; la lista cambia entre modo objeto y modo edición).
 
 ## Compilar
 
