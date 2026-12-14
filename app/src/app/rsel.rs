@@ -75,6 +75,19 @@ impl LeonApp {
         }
     }
 
+    /// G, S o R sobre la zona elegida (Issue #217): la levanta y devuelve su transformación de partida.
+    pub(super) fn rsel_modal_begin(&mut self) -> Option<tiny_skia::Transform> {
+        let b = self.rsel_rect()?;
+        self.rsel_lift(b).then(|| self.rdrag.as_ref().map(|d| d.xf)).flatten()
+    }
+
+    /// La zona levantada con la transformación de partida más `delta` (siempre desde la partida: no se acumula).
+    pub(super) fn rsel_modal_apply(&mut self, xf0: tiny_skia::Transform, delta: tiny_skia::Transform) {
+        let Some(mut d) = self.rdrag.take() else { return };
+        d.xf = xf0.post_concat(delta);
+        self.rsel_redraw(d);
+    }
+
     /// Pulsar con la Selección en una capa de mapa de bits: asas de la zona (girar, escalar), arrastrarla o empezar otra.
     pub(super) fn rsel_begin(&mut self, p: [f32; 2], shift: bool) -> Gesture {
         if let Some(b) = self.rsel_rect() {
