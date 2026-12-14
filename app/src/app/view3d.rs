@@ -62,6 +62,20 @@ impl Proj {
     }
 }
 
+/// El modo de vista del lado contrario (3 lateral ↔ 6 izquierda, 4 frontal ↔ 5 posterior, 2 superior ↔ 7 inferior); la cámara y
+/// la vista de usuario no tienen uno fijo.
+pub(super) fn opposite_view(v: u8) -> Option<u8> {
+    match v {
+        2 => Some(7),
+        7 => Some(2),
+        3 => Some(6),
+        6 => Some(3),
+        4 => Some(5),
+        5 => Some(4),
+        _ => None,
+    }
+}
+
 /// Cuánto gira la vista 3D al arrastrar `d` píxeles, como Blender: la escena sigue al puntero (arrastrar a la derecha lleva
 /// el frente hacia la derecha; hacia abajo, lo de delante baja y se ve más de arriba).
 pub(super) fn orbit_delta(d: Vec2) -> (f32, f32) {
@@ -108,6 +122,19 @@ impl LeonApp {
         self.pitch = pitch;
     }
 
+    /// Num 9, como en Blender: pasa al lado contrario de la vista (frontal ↔ posterior, derecha ↔ izquierda, superior ↔ inferior;
+    /// en la vista de usuario gira medio giro por detrás y vuelve a mirar desde el lado opuesto).
+    fn flip_view_3d(&mut self) {
+        match opposite_view(self.v3) {
+            Some(v) => self.set_v3(v),
+            None if self.v3 == 0 => self.say("La vista de cámara no tiene lado contrario"),
+            None => {
+                self.yaw += 180.0;
+                self.pitch = -self.pitch;
+            }
+        }
+    }
+
     pub(super) fn toggle_view3d(&mut self) {
         self.view3d = !self.view3d;
         if self.view3d {
@@ -136,6 +163,8 @@ impl LeonApp {
             self.set_v3(7);
         } else if k(none, Key::Num0) {
             self.set_v3(0);
+        } else if k(none, Key::Num9) {
+            self.flip_view_3d();
         } else if k(none, Key::Num5) {
             self.ortho = !self.ortho;
             self.say(if self.ortho { "Vista ortográfica" } else { "Vista en perspectiva" });
@@ -634,6 +663,17 @@ mod tests {
     use super::*;
     use crate::model::{Interp, Layer, Project};
     use crate::tracks::Prop;
+
+    #[test]
+    fn num_9_va_al_lado_contrario_y_volver_a_pulsarla_regresa() {
+        for v in 2..=7u8 {
+            let o = opposite_view(v).expect("lado contrario");
+            assert_ne!(o, v);
+            assert_eq!(opposite_view(o), Some(v));
+        }
+        assert_eq!(opposite_view(0), None);
+        assert_eq!(opposite_view(1), None);
+    }
 
     /// Orbitar como Blender (Issue #208): la escena sigue al puntero. Arrastrar a la derecha lleva a la derecha lo que está
     /// delante (cerca de la cámara); arrastrar hacia abajo baja lo de delante.
