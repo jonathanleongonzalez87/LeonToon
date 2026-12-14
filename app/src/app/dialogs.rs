@@ -211,6 +211,7 @@ impl LeonApp {
                             ("T / N", "Mostrar u ocultar herramientas / barra lateral"),
                             ("Tab", "Modo objeto / modo edición"),
                             ("V / W / Y / C", "Seleccionar / Rotación / Anclaje / Cámara"),
+                            ("C + arrastrar", "Orbita la cámara; con Mayús la desplaza, con Ctrl (o la rueda) la acerca"),
                             ("B / L / P / Q", "Pincel / Lápiz vectorial / Pluma / Formas"),
                             ("E / F / I", "Borrador / Relleno / Cuentagotas"),
                             ("H / Ctrl+R", "Mano / Rotar vista (el zoom va con la rueda)"),

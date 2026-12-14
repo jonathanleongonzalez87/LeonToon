@@ -32,7 +32,14 @@ impl LeonApp {
         // Zoom con la rueda, alrededor del cursor
         // Como el original (0x14047b850): un paso de la escalera de zoom por cada muesca de la rueda,
         // alrededor del cursor.
-        if resp.hovered() {
+        if self.tool == Tool::Camera && !self.modal_on() {
+            // Con la herramienta Cámara la rueda acerca o aleja la cámara, no la vista.
+            let sc = if resp.hovered() { ctx.input(|i| i.raw_scroll_delta.y) } else { 0.0 };
+            if sc != 0.0 {
+                self.camera_wheel(sc);
+            }
+            self.wheel_acc = 0.0;
+        } else if resp.hovered() {
             self.wheel_acc += ctx.input(|i| i.raw_scroll_delta.y);
             if let Some(hp) = resp.hover_pos() {
                 while self.wheel_acc.abs() >= WHEEL_NOTCH {
@@ -182,7 +189,7 @@ impl LeonApp {
             } else {
                 ctx.set_cursor_icon(match self.tool {
                     Tool::Shape | Tool::Picker | Tool::Fill | Tool::Pen | Tool::Anchor => egui::CursorIcon::Crosshair,
-                    Tool::Select | Tool::RotateObj => egui::CursorIcon::Move,
+                    Tool::Select | Tool::RotateObj | Tool::Camera => egui::CursorIcon::Move,
                     t if t.pending() => egui::CursorIcon::NotAllowed,
                     Tool::RotateView if resp.dragged() => egui::CursorIcon::Grabbing,
                     Tool::RotateView => egui::CursorIcon::Grab,

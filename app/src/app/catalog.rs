@@ -142,7 +142,7 @@ impl Tool {
             Tool::Select => "Modo objeto: selecciona y mueve capas (crea claves; Mayús gira, Ctrl escala). Modo edición: selecciona trazos. G, S y R mueven, escalan y giran con el teclado.",
             Tool::RotateObj => "Gira la capa alrededor de su punto de anclaje (crea una clave).",
             Tool::Anchor => "Arrastra para mover el punto de anclaje (el centro de giro y escala) sin mover la capa.",
-            Tool::Camera => "Orbita, desplaza y acerca la cámara activa. Pendiente.",
+            Tool::Camera => "Cámara activa (crea claves): arrastra para orbitar, Mayús para desplazarla, Ctrl o la rueda para acercar. Sin cámara, agrega una con Mayús+A.",
             Tool::Brush => "Dibujo a mano alzada, con suavizado.",
             Tool::Vector => "Trazos finos a mano alzada, editables, ideales para la limpieza.",
             Tool::Pen => "Curvas Bézier: clic = nodo de esquina, clic y arrastrar = nodo suave con tiradores. Clic en el primer nodo cierra; Intro termina; Esc cancela.",
@@ -158,7 +158,7 @@ impl Tool {
     }
     /// Herramientas que aún no hacen nada (se ven en la barra para mostrar el plan).
     pub(crate) fn pending(self) -> bool {
-        matches!(self, Tool::Camera | Tool::Text)
+        matches!(self, Tool::Text)
     }
     /// Herramientas que solo miran (no cambian la capa).
     pub(crate) fn is_view(self) -> bool {

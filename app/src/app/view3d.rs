@@ -240,17 +240,23 @@ impl LeonApp {
         best
     }
 
-    fn input_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+    fn input_3d(&mut self, ui: &egui::Ui, resp: &egui::Response, rect: Rect, n_w: f32) {
         let ctx = ui.ctx();
+        let cam_tool = self.tool == Tool::Camera;
         if resp.hovered() {
             let sc = ctx.input(|i| i.raw_scroll_delta.y);
             if sc != 0.0 {
-                self.zoom3 = (self.zoom3 * 1.0015f32.powf(sc)).clamp(0.1, 4.0);
+                if cam_tool {
+                    // Con la herramienta Cámara la rueda acerca o aleja la cámara, no la vista.
+                    self.camera_wheel(sc);
+                } else {
+                    self.zoom3 = (self.zoom3 * 1.0015f32.powf(sc)).clamp(0.1, 4.0);
+                }
             }
         }
         let primary = ctx.input(|i| i.pointer.primary_down());
         // Arrastrar un eje del gizmo mueve el ítem elegido.
-        if resp.drag_started_by(egui::PointerButton::Primary) {
+        if resp.drag_started_by(egui::PointerButton::Primary) && !cam_tool {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(axis) = self.giz_hit(p) {
                     if !self.locked() {
@@ -289,6 +295,26 @@ impl LeonApp {
             return;
         }
         let space = !Self::typing(ctx) && ctx.input(|i| i.key_down(Key::Space));
+        if cam_tool && !space && (resp.dragged_by(egui::PointerButton::Primary) || matches!(self.gesture, Some(Gesture::Camera { .. }))) {
+            // Herramienta Cámara: el arrastre con el botón izquierdo orbita, desplaza o acerca la cámara activa (en cualquier vista).
+            // Los píxeles se pasan a unidades de escena con el encuadre de la vista, como hace el visor 2D.
+            let k = self.proj3(rect, n_w).k.max(0.01);
+            let at = |p: Pos2| [p.x / k, p.y / k];
+            if self.gesture.is_none() {
+                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                    let (shift, command) = ctx.input(|i| (i.modifiers.shift, i.modifiers.command));
+                    self.playing = false;
+                    self.camera_begin(at(p), shift, command);
+                }
+            }
+            if self.gesture.is_some() {
+                match ctx.input(|i| i.pointer.interact_pos()) {
+                    Some(p) if primary => self.camera_continue(at(p)),
+                    _ => self.finish_gesture(),
+                }
+            }
+            return;
+        }
         let alt = ctx.input(|i| i.modifiers.alt);
         let pan = (resp.dragged_by(egui::PointerButton::Primary) && (self.tool == Tool::Hand || space)) || (resp.dragged_by(egui::PointerButton::Secondary));
         if pan {
@@ -334,7 +360,7 @@ impl LeonApp {
         let guide = if self.modal_on() {
             self.modal_input_3d(ui, rect, n_w)
         } else {
-            self.input_3d(ui, &resp);
+            self.input_3d(ui, &resp, rect, n_w);
             None
         };
         self.paint_3d(ui, rect, n_w);

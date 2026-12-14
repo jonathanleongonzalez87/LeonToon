@@ -8,9 +8,10 @@ Hecho después de la 0.5.0 (sin publicar): VU de audio (#159), compilación más
 
 ## Siguiente
 0. **Release 0.6.0**: subir la versión, README, notas de la versión (`docs/`), y que el flujo `release.yml` tolere un Release ya existente.
-0b. **3D**: heredar la inclinación en hijas y colecciones, papel cebolla y trazo en vivo en capas inclinadas, herramienta Cámara con el ratón (#208), medir el rendimiento en release.
+0b. **3D**: heredar la inclinación en hijas y colecciones, papel cebolla y trazo en vivo en capas inclinadas, medir el rendimiento en release.
 1. **VU de audio (#159)**: que el rojo exija varias muestras seguidas sobre 0 dBFS (o más de 0,5 dB de exceso) en vez de una sola; rango del deslizador de ganancia a −24…+12 dB.
-2. ~~Compilación~~ hecho: `debug = 0` e `incremental = false` en `[profile.dev]` (el debug pasó de ~10 GB a ~750 MB). `target` va a `C:/cargo-target/leontoon` con un `.cargo/config.toml` local en la carpeta `V2` (fuera del repositorio, para no romper el CI ni a otras personas); el .exe queda en `C:\cargo-target\leontoonelease\leontoon.exe`. `app/target` (~5,9 GB) ya no se usa y se puede borrar.
+2. ~~Compilación~~ hecho: `debug = 0` e `incremental = false` en `[profile.dev]` (el debug pasó de ~10 GB a ~750 MB). `target` va a `C:/cargo-target/leontoon` con un `.cargo/config.toml` local en la carpeta `V2` (fuera del repositorio, para no romper el CI ni a otras personas); el .exe queda en `C:\cargo-target\leontoon
+elease\leontoon.exe`. `app/target` (~5,9 GB) ya no se usa y se puede borrar.
 3. **Video M8c–M8e**: importar video al montaje (ver `docs/decodificadores-video-audio.md`).
 4. Limpieza opcional: `tools/prueba-webcam/target` (~225 MB), `app/shots`, `git gc`, carpeta vacía `app/src_backup_2026-11-19`.
 
