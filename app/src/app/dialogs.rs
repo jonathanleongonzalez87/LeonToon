@@ -6,6 +6,7 @@ impl LeonApp {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
         self.unsaved_dialog(ctx);
         self.add_layer_menu(ctx);
+        self.commands_menu(ctx);
         self.abr_dialogs(ctx);
         self.library_dialog(ctx);
         self.new_dialog(ctx);
@@ -206,6 +207,7 @@ impl LeonApp {
                     ui.heading("Atajos de teclado (estilo Blender)");
                     egui::Grid::new("keys").num_columns(2).striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
                         for (k, d) in [
+                            ("F3", "Buscador de comandos (según el modo objeto o edición)"),
                             ("T / N", "Mostrar u ocultar herramientas / barra lateral"),
                             ("Tab", "Modo objeto / modo edición"),
                             ("V / W / Y / C", "Seleccionar / Rotación / Anclaje / Cámara"),
