@@ -158,10 +158,11 @@ impl LeonApp {
         }
         self.viewport_hud(ui, rect);
         if self.modal_on() {
+            // Las guías de eje pasan por el punto de anclaje de la capa (solo en modo objeto).
             let pv = self.project.pivot_at(self.cl, self.frame);
             let rot = egui::emath::Rot2::from_angle(turn.angle);
             let guide = (turn.apply(Pos2::new(origin.x + pv[0] * z, origin.y + pv[1] * z)), super::modal::dirs(super::modal::BASIS_2D).map(|d| rot * d));
-            self.paint_modal(&painter, rect, Some(guide));
+            self.paint_modal(&painter, rect, (!self.modal_edit()).then_some(guide));
         }
         // Cursor de la herramienta
         if let Some(hp) = resp.hover_pos() {

@@ -1,4 +1,5 @@
-//! Transformaciones modales estilo Blender (Issue #217): G mueve, S escala y R gira la capa activa (modo objeto).
+//! Transformaciones modales estilo Blender (Issue #217): G mueve, S escala y R gira la capa activa (modo objeto) o lo elegido
+//! (trazos vectoriales o una zona de píxeles, en modo edición).
 //! El ratón maneja el valor; X, Y o Z fijan el eje (Mayús + eje lo excluye); escribir un número fija el valor exacto;
 //! clic o Intro acepta, Esc o clic derecho cancela. Un solo paso de deshacer por operación.
 //!
@@ -61,6 +62,8 @@ pub(super) struct Modal {
     pub num: String,
     /// ¿La capa tiene eje Z (3D o cámara)?
     pub three_d: bool,
+    /// Modo edición: se transforma lo elegido dentro del dibujo (sin eje Z ni propiedades 3D).
+    pub edit: bool,
     last_ang: Option<f32>,
     acc: f32,
 }
@@ -117,24 +120,33 @@ fn solve_move(axes: [bool; 3], basis: [Vec2; 3], d: Vec2) -> [f32; 3] {
 
 impl Modal {
     pub(super) fn new(kind: Kind, three_d: bool) -> Self {
-        Modal { kind, axis: None, exclude: false, num: String::new(), three_d, last_ang: None, acc: 0.0 }
+        Modal { kind, axis: None, exclude: false, num: String::new(), three_d, edit: false, last_ang: None, acc: 0.0 }
+    }
+
+    /// La de modo edición: sin eje Z; escalar sí admite X e Y por separado.
+    pub(super) fn new_edit(kind: Kind) -> Self {
+        Modal { edit: true, ..Modal::new(kind, false) }
     }
 
     /// Pulsa X, Y o Z (con Mayús, excluye ese eje). `Err` dice por qué no vale.
     pub(super) fn press_axis(&mut self, axis: Axis, shift: bool) -> Result<(), &'static str> {
         if axis == Axis::Z && !self.three_d {
-            return Err("Z solo existe en capas 3D: esta capa es 2D");
+            return Err(match (self.edit, self.kind) {
+                (true, Kind::Rotate) => "En modo edición se gira solo en el plano: no hace falta eje",
+                (true, _) => "En modo edición no hay eje Z: usa X o Y",
+                _ => "Z solo existe en capas 3D: esta capa es 2D",
+            });
         }
         match self.kind {
             Kind::Rotate => {
                 if axis != Axis::Z && !self.three_d {
-                    return Err("Esta capa es 2D: gira solo en el plano (Z)");
+                    return Err(if self.edit { "En modo edición se gira solo en el plano" } else { "Esta capa es 2D: gira solo en el plano (Z)" });
                 }
                 if shift {
                     return Err("Al girar elige un solo eje: X, Y o Z (Mayús no se usa)");
                 }
             }
-            Kind::Scale if axis != Axis::Z && !self.three_d => {
+            Kind::Scale if axis != Axis::Z && !self.three_d && !self.edit => {
                 return Err("Esta capa es 2D: la escala es pareja en X e Y");
             }
             _ => {}
@@ -299,6 +311,46 @@ pub(super) fn apply_obj(base: &XKey, v: &Value, three_d: bool) -> XKey {
     t
 }
 
+/// ¿Este valor deja todo como estaba?
+pub(super) fn is_identity(v: &Value) -> bool {
+    match *v {
+        Value::Move(d) => d == [0.0; 3],
+        Value::Scale { f, .. } => f == 1.0,
+        Value::Rotate { deg, .. } => deg == 0.0,
+    }
+}
+
+/// Factor de escala de un trazo por eje (X, Y): sin cero (una escala 0 aplastaría el trazo) pero con signo (negativo = espejo).
+fn stroke_factors(f: f32, axes: [bool; 3]) -> (f32, f32) {
+    let f = if f.abs() < 0.01 { 0.01_f32.copysign(f) } else { f };
+    (if axes[0] { f } else { 1.0 }, if axes[1] { f } else { 1.0 })
+}
+
+/// Aplica el valor a un trazo (modo edición; `pivot` en coordenadas del dibujo). X/Y/Z de giro y la profundidad no existen aquí.
+pub(super) fn apply_stroke(s: &mut Stroke, v: &Value, pivot: [f32; 2]) {
+    match *v {
+        Value::Move(d) => s.translate(d[0], d[1]),
+        Value::Scale { f, axes } => {
+            let (sx, sy) = stroke_factors(f, axes);
+            s.scale_about(pivot, sx, sy);
+        }
+        Value::Rotate { deg, .. } => s.rotate_about(pivot, deg),
+    }
+}
+
+/// El mismo valor como transformación de una zona de píxeles (se suma a la de partida de la zona levantada).
+pub(super) fn raster_delta(v: &Value, pivot: [f32; 2]) -> tiny_skia::Transform {
+    use tiny_skia::Transform;
+    match *v {
+        Value::Move(d) => Transform::from_translate(d[0], d[1]),
+        Value::Scale { f, axes } => {
+            let (sx, sy) = stroke_factors(f, axes);
+            Transform::from_translate(-pivot[0], -pivot[1]).post_scale(sx, sy).post_translate(pivot[0], pivot[1])
+        }
+        Value::Rotate { deg, .. } => Transform::from_rotate_at(deg, pivot[0], pivot[1]),
+    }
+}
+
 /// Cierra una operación: el único paso de deshacer (el proyecto de antes de empezar), y ninguno si no cambió nada.
 pub(super) fn finish(pre: Project, changed: bool) -> Option<Project> {
     changed.then_some(pre)
@@ -315,6 +367,10 @@ pub(super) fn dirs(basis: [Vec2; 3]) -> [Vec2; 3] {
 /// Lo que la operación modifica y de dónde parte (para recalcular siempre desde el principio, sin acumular redondeos).
 pub(super) enum Base {
     Obj { key: XKey, tracks: Tracks },
+    /// Trazos elegidos (índice y trazo de partida) y el centro de su caja, en coordenadas del dibujo.
+    Strokes { items: Vec<(usize, Stroke)>, pivot: [f32; 2] },
+    /// Zona de píxeles levantada: centro de la zona, la zona elegida antes y la transformación de partida de la zona levantada.
+    Raster { pivot: [f32; 2], saved: Option<(String, [i32; 4])>, xf0: tiny_skia::Transform },
 }
 
 pub(super) struct Session {
@@ -342,6 +398,11 @@ pub(super) struct ModalIn {
 }
 
 impl LeonApp {
+    /// ¿La operación en curso es sobre lo elegido (modo edición)?
+    pub(super) fn modal_edit(&self) -> bool {
+        self.modal.as_ref().is_some_and(|s| s.m.edit)
+    }
+
     /// ¿Hay una transformación modal en curso?
     pub(super) fn modal_on(&self) -> bool {
         self.modal.is_some()
@@ -368,11 +429,44 @@ impl LeonApp {
             self.say("Esta capa no tiene imagen que transformar");
             return;
         }
+        let mut m = Modal::new(kind, is3d);
+        let base = if self.obj_mode {
+            let key = self.layer().transform_at(self.frame);
+            Base::Obj { key, tracks: self.layer().tracks.clone() }
+        } else {
+            if self.view3d {
+                self.say("Cierra la vista 3D para transformar trazos o píxeles: se editan en el visor 2D");
+                return;
+            }
+            m = Modal::new_edit(kind);
+            if lk == LayerKind::Bitmap {
+                let saved = self.rsel.clone();
+                let Some(b) = self.rsel_rect() else {
+                    self.say("Elige una zona de píxeles primero: arrástrala con la herramienta Seleccionar o pulsa Ctrl+A");
+                    return;
+                };
+                let Some(xf0) = self.rsel_modal_begin() else {
+                    self.say("No hay píxeles que transformar aquí");
+                    return;
+                };
+                Base::Raster { pivot: [(b[0] + b[2]) as f32 * 0.5, (b[1] + b[3]) as f32 * 0.5], saved, xf0 }
+            } else {
+                self.validate_pick();
+                let items: Vec<(usize, Stroke)> = self
+                    .layer()
+                    .drawing_at(self.frame)
+                    .map(|d| self.picked.iter().filter_map(|i| d.strokes.get(*i).map(|s| (*i, s.clone()))).collect())
+                    .unwrap_or_default();
+                let Some(b) = self.picked_bounds().filter(|_| !items.is_empty()) else {
+                    self.say("Elige trazos primero con la herramienta Seleccionar (clic o recuadro)");
+                    return;
+                };
+                Base::Strokes { items, pivot: [(b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5] }
+            }
+        };
         self.playing = false;
-        let key = self.layer().transform_at(self.frame);
-        let base = Base::Obj { key, tracks: self.layer().tracks.clone() };
         self.modal = Some(Session {
-            m: Modal::new(kind, is3d),
+            m,
             pre: self.project.clone(),
             base,
             cl: self.cl,
@@ -447,7 +541,17 @@ impl LeonApp {
         s.last_cur = cur;
         let start = *s.start.get_or_insert(cur);
         let (basis, pivot) = *s.frozen.get_or_insert((inp.basis, inp.pivot));
-        let geo = Geo { basis, pivot, start, cur };
+        let geo = if s.m.edit {
+            // Lo elegido vive en las coordenadas del dibujo: el puntero se pasa de la escena al dibujo de la capa.
+            let local = |p: Vec2| Vec2::from(self.local([p.x, p.y]));
+            let pv = match &s.base {
+                Base::Strokes { pivot, .. } | Base::Raster { pivot, .. } => Vec2::new(pivot[0], pivot[1]),
+                Base::Obj { .. } => pivot,
+            };
+            Geo { basis: [Vec2::X, Vec2::Y, Vec2::ZERO], pivot: pv, start: local(start), cur: local(cur) }
+        } else {
+            Geo { basis, pivot, start, cur }
+        };
         let v = s.m.value(&geo);
         match &s.base {
             Base::Obj { key, tracks } => {
@@ -458,6 +562,22 @@ impl LeonApp {
                     layer.tracks.set_changed(s.frame, &t, key);
                 }
                 s.changed = layer.tracks != *tracks;
+            }
+            Base::Strokes { items, pivot } => {
+                if let Some(d) = self.project.layers[s.cl].drawing_at_mut(s.frame) {
+                    for (i, base) in items {
+                        if let Some(st) = d.strokes.get_mut(*i) {
+                            *st = base.clone();
+                            apply_stroke(st, &v, *pivot);
+                        }
+                    }
+                }
+                s.changed = !is_identity(&v);
+            }
+            Base::Raster { pivot, xf0, .. } => {
+                let (pivot, xf0) = (*pivot, *xf0);
+                self.rsel_modal_apply(xf0, raster_delta(&v, pivot));
+                s.changed = !is_identity(&v);
             }
         }
         s.value = Some(v);
@@ -476,6 +596,7 @@ impl LeonApp {
     pub(super) fn modal_commit(&mut self) {
         let Some(s) = self.modal.take() else { return };
         let label = s.value.map(|v| s.m.label(&v));
+        self.rdrag = None;
         if let Some(pre) = finish(s.pre, s.changed) {
             self.push_undo(pre);
         }
@@ -487,6 +608,11 @@ impl LeonApp {
     /// Cancela: el proyecto vuelve exactamente a como estaba.
     pub(super) fn modal_cancel(&mut self, msg: &str) {
         let Some(s) = self.modal.take() else { return };
+        if let Base::Raster { saved, .. } = s.base {
+            // La zona levantada se suelta y la elegida vuelve a su sitio.
+            self.rdrag = None;
+            self.rsel = saved;
+        }
         self.project = s.pre;
         self.meta_skip = true;
         self.changed = false;
@@ -760,5 +886,64 @@ mod tests {
         // Cancelar o deshacer: el proyecto de antes, idéntico.
         assert!(restored.layers[0].tracks == pre.layers[0].tracks);
         assert_eq!(restored.layers[0].transform_at(3).x, 10.0);
+    }
+    fn trazo(points: Vec<[f32; 2]>) -> Stroke {
+        Stroke { kind: ShapeKind::Free, points, color: [0, 0, 0, 255], width: 4.0, closed: false, fill: None, pressure: Vec::new(), style: None, original: None, nodes: None }
+    }
+
+    #[test]
+    fn en_edicion_no_hay_z_y_escalar_admite_x_e_y_pero_girar_solo_en_el_plano() {
+        for k in [Kind::Move, Kind::Scale, Kind::Rotate] {
+            let mut m = Modal::new_edit(k);
+            let e = m.press_axis(Axis::Z, false).unwrap_err();
+            assert!(e.contains("modo edición"), "{k:?}: {e}");
+        }
+        assert!(Modal::new_edit(Kind::Scale).press_axis(Axis::X, false).is_ok());
+        assert!(Modal::new_edit(Kind::Move).press_axis(Axis::Y, true).is_ok());
+        assert!(Modal::new_edit(Kind::Rotate).press_axis(Axis::X, false).is_err());
+        assert!(Modal::new_edit(Kind::Rotate).press_axis(Axis::Z, false).is_err(), "Z no existe en edición ni al girar");
+        assert_eq!(Modal::new_edit(Kind::Rotate).axes(), [false, false, true]);
+    }
+
+    #[test]
+    fn aplicar_a_un_trazo_mueve_escala_y_gira_desde_la_partida() {
+        let base = trazo(vec![[10.0, 10.0], [30.0, 10.0]]);
+        let pivot = [20.0, 10.0];
+        let mut s = base.clone();
+        apply_stroke(&mut s, &Value::Move([5.0, -2.0, 0.0]), pivot);
+        assert_eq!(s.points, vec![[15.0, 8.0], [35.0, 8.0]]);
+        // Escala solo en X: la altura no cambia.
+        let mut s = base.clone();
+        apply_stroke(&mut s, &Value::Scale { f: 2.0, axes: [true, false, false] }, pivot);
+        assert_eq!(s.points, vec![[0.0, 10.0], [40.0, 10.0]]);
+        // Girar 90°: el segmento horizontal queda vertical alrededor del pivote.
+        let mut s = base.clone();
+        apply_stroke(&mut s, &Value::Rotate { axis: Axis::Z, deg: 90.0 }, pivot);
+        assert!((s.points[0][0] - 20.0).abs() < 1e-4 && (s.points[0][1] - 0.0).abs() < 1e-4, "{:?}", s.points);
+        // Recalcular desde la partida: cancelar es volver a clonar la partida, y una escala 0 no aplasta el trazo.
+        let mut s = base.clone();
+        apply_stroke(&mut s, &Value::Scale { f: 0.0, axes: [true; 3] }, pivot);
+        assert!(s.points[0] != s.points[1]);
+        assert_eq!(base.points, vec![[10.0, 10.0], [30.0, 10.0]], "la partida no cambia");
+    }
+
+    #[test]
+    fn la_zona_de_pixeles_se_transforma_alrededor_de_su_centro() {
+        let c = [50.0, 40.0];
+        let map = |t: tiny_skia::Transform, p: [f32; 2]| {
+            let mut pt = [tiny_skia::Point::from_xy(p[0], p[1])];
+            t.map_points(&mut pt);
+            [pt[0].x, pt[0].y]
+        };
+        let t = raster_delta(&Value::Scale { f: 2.0, axes: [true; 3] }, c);
+        assert_eq!(map(t, c), c, "el centro queda fijo");
+        assert_eq!(map(t, [60.0, 40.0]), [70.0, 40.0]);
+        let t = raster_delta(&Value::Scale { f: 2.0, axes: [false, true, false] }, c);
+        assert_eq!(map(t, [60.0, 50.0]), [60.0, 60.0]);
+        let t = raster_delta(&Value::Rotate { axis: Axis::Z, deg: 180.0 }, c);
+        let q = map(t, [60.0, 40.0]);
+        assert!((q[0] - 40.0).abs() < 1e-3 && (q[1] - 40.0).abs() < 1e-3, "{q:?}");
+        assert_eq!(map(raster_delta(&Value::Move([3.0, 4.0, 0.0]), c), [0.0, 0.0]), [3.0, 4.0]);
+        assert!(is_identity(&Value::Move([0.0; 3])) && !is_identity(&Value::Scale { f: 1.5, axes: [true; 3] }));
     }
 }
