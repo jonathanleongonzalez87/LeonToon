@@ -3,7 +3,7 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.6.0**.
+actual es la **0.7.0**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
@@ -82,6 +82,8 @@ ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plan
 
 ![La vista de cámara](docs/img/23-vista-de-camara.png)
 
+**Visor al estilo Blender.** En la vista 3D, **clic central** (o clic izquierdo) orbita, **Mayús + clic central** desplaza y **Ctrl + clic central** acerca; **Num 1, 3, 7 y 0** cambian de vista y **Num 9** va al lado contrario. En el visor, **G** mueve, **S** escala y **R** gira la capa activa (en modo edición, lo seleccionado): el ratón controla el valor, **X, Y o Z** bloquean un eje, **Mayús + eje** bloquea los otros dos, se puede escribir el valor exacto (G, X, 200, Intro), clic o Intro confirma y Esc o clic derecho cancela. Para dejar libres esas teclas, **Relleno** pasó a **F**, **Rotar vista** a **Ctrl+R** y Zoom queda en la rueda. **F3** abre un buscador de comandos cuya lista cambia entre modo objeto y modo edición. La herramienta **Cámara** (C) orbita, desplaza (Mayús) y acerca (Ctrl o rueda) la cámara activa y escribe sus claves.
+
 **Punto de anclaje y rotar vista.** La herramienta **Punto de anclaje** (Y) mueve el centro de giro y de escala de la capa sin moverla. **Rotar vista** (Ctrl+R) gira la mesa de luz como una hoja real, sin cambiar el dibujo (Mayús: de 15° en 15°; doble clic la endereza).
 
 **Precomposición.** Un grupo de capas se convierte en su propia composición; se entra en ella para editarla y se sale con
@@ -141,7 +143,7 @@ descomprímelo y abre `LeonToon.exe`. Como el programa aún no está firmado, Wi
 pulsa «Más información» y luego «Ejecutar de todos modos».
 
 Al abrirlo, **F1** muestra la guía rápida. Atajos principales: **V** Selección, **L** Lápiz vectorial, **P** Pluma,
-**B** Pincel, **T** barra de herramientas, **N** barra lateral, **Mayús+A** agregar capa, **F3** buscador de comandos (escribes y eliges; la lista cambia entre modo objeto y modo edición).
+**B** Pincel, **F** Relleno, **T** barra de herramientas, **N** barra lateral, **Mayús+A** agregar capa, **F3** buscador de comandos (escribes y eliges; la lista cambia entre modo objeto y modo edición).
 
 ## Compilar
 
@@ -161,7 +163,7 @@ LeonToon está en construcción. Entre lo que todavía falta o no se ha probado 
 - La inclinación del lápiz de la **tableta gráfica** no está disponible.
 - Los `.abr` exportados no se han abierto todavía en Photoshop.
 - La captura con **cámara real** en Stop Motion depende del dispositivo; las imágenes de este README usan una secuencia de fotos de referencia (`referencia/Sec_Ref_Stop_Motion`) en lugar de la cámara.
-- Pendientes: importar **video** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), herramienta Cámara con el ratón, rigging, luz y profundidad de campo en 3D. Las capas hijas y las colecciones aún no heredan la inclinación 3D, y el papel cebolla no se ve en capas inclinadas.
+- Pendientes: importar **video** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), rigging, luz y profundidad de campo en 3D. Las capas hijas y las colecciones aún no heredan la inclinación 3D, y el papel cebolla no se ve en capas inclinadas.
 
 ## Documentación y desarrollo
 
