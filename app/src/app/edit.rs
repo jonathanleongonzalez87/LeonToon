@@ -927,13 +927,18 @@ impl LeonApp {
             }
         }
         // Mientras se escribe un texto o se está dibujando, los atajos esperan.
-        if Self::typing(ctx) || self.gesture.is_some() {
+        if Self::typing(ctx) || self.gesture.is_some() || self.cmd_menu.is_some() {
             self.space_down = false;
             return;
         }
         // G, S o R en curso: el teclado es de la operación (ejes, números, Intro, Esc).
         if self.modal_on() {
             self.modal_keys(ctx);
+            return;
+        }
+        // F3: buscador de comandos (no durante G, S o R, que ya salieron arriba).
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F3)) {
+            self.open_commands();
             return;
         }
         // Captura con cámara: F5 e Intro valen en toda la sala mientras el Live View está abierto.

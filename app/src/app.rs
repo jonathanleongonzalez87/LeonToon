@@ -3,6 +3,7 @@
 mod catalog;
 mod canvas;
 mod dialogs;
+mod commands;
 mod edit;
 mod icons;
 mod palette;
@@ -278,6 +279,9 @@ pub struct LeonApp {
     view_op: f32,
     /// Menú «Agregar capa» (Mayús+A): posición en pantalla donde se abrió.
     add_menu: Option<Pos2>,
+    /// Buscador de comandos (F3) y el último comando usado en esta sesión.
+    cmd_menu: Option<commands::CmdMenu>,
+    cmd_last: Option<String>,
     /// Vista 3D (planos en profundidad): activa, modo (0 cámara, 1 usuario, 2 superior, 3 lateral…),
     /// giro, proyección ortográfica, desplazamiento y zoom.
     /// Pincel de píxeles: forma de la punta (dureza, espaciado, flujo, redondez, ángulo),
@@ -881,6 +885,8 @@ impl LeonApp {
             status_time: 0.0,
             now: 0.0,
             show_help: false,
+            cmd_menu: None,
+            cmd_last: None,
             show_about: false,
             show_new: false,
             new_w: 1280,
