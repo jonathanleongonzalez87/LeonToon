@@ -22,6 +22,7 @@ mod exportjob;
 mod vumeter;
 mod storyboard;
 mod abrui;
+mod camtool;
 mod brushui;
 mod brushthumbs;
 mod vectorui;
@@ -160,6 +161,8 @@ enum Gesture {
     Animate { start: [f32; 2], base: XKey, mode: u8 },
     /// Mover el punto de anclaje: dónde empezó el arrastre, dónde estaba el punto y las pistas de partida.
     Anchor { start: [f32; 2], pivot: [f32; 2], base: crate::tracks::Tracks },
+    /// Herramienta Cámara: dónde empezó, qué capa, su valor, profundidad y tipo al empezar, el modo y las pistas de partida.
+    Camera { start: [f32; 2], li: usize, base: XKey, depth: f32, kind: crate::model::CameraKind, mode: camtool::Mode, tracks: crate::tracks::Tracks },
     Pick,
     /// Pluma: arrastre tras el clic que puso el nodo idx.
     PenNode { idx: usize },
