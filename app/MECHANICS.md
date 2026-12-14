@@ -79,7 +79,7 @@ El original usa Alt + tecla (`DRAWING_*_TOOL_KEY` en `resources/shortcuts.xml`, 
 - **Tipos de sala** (ROOMT): Layout (línea de tiempo abajo, 210 px), Dibujo (170, Pincel), Limpieza (170, Lápiz vectorial), Animación y Timing (hoja de exposición al lado, 330 px), Interpolación (290), Rigging (220), Composición 3D (190), Color (160, Relleno), Storyboard (el centro es el storyboard), Animatic (230), Exportar (150). Cada una con su panel de propiedades: Paleta, Interpolación, Rigging, Composición, Paletas, Plano, Animatic, Exportar.
 - **Pestañas**: se guardan en el archivo `.ltoon` (tipo y nombre propio). Clic elige, doble clic renombra, x o clic central cierra, arrastrar reordena; «+» añade una sala por grupos (Producción, Dibujo, Animación, Composición y salida) o reemplaza el conjunto.
 - **Paneles**: barra de herramientas (44 px), cabecera de herramienta (34 px), mesa de luz con píldoras (zoom, 2D/3D, Mesa de luz, Guías, Papel cebolla), barra lateral N (236 px; Ítem, Herramienta, Vista), área de línea de tiempo con «Línea de tiempo / Hoja de exposición», columna derecha de 268 px con Capas y Propiedades. La cabecera de Propiedades cambia el editor: Propiedades de la sala, Biblioteca de paletas, Editor de curvas, Explorador, Esquema, Sustitución de dibujo, Vista previa.
-- **Herramientas** por modo (Tab): objeto = Seleccionar V, Rotación W, Punto de anclaje Y, Cámara C, Mano H, Rotar vista R, Zoom Z; edición = Seleccionar V, Pincel B, Lápiz vectorial L, Pluma P, Texto Ctrl+T*, Formas Q, Borrador E, Relleno G, Cuentagotas I, Mano, Rotar vista, Zoom. (* pendiente: está en la barra pero no hace nada todavía.) T oculta herramientas, N la barra lateral, O el papel cebolla.
+- **Herramientas** por modo (Tab): objeto = Seleccionar V, Rotación W, Punto de anclaje Y, Cámara C, Mano H, Rotar vista Ctrl+R, Zoom (rueda); edición = Seleccionar V, Pincel B, Lápiz vectorial L, Pluma P, Texto Ctrl+T*, Formas Q, Borrador E, Relleno F, Cuentagotas I, Mano, Rotar vista, Zoom. (* pendiente: está en la barra pero no hace nada todavía.) T oculta herramientas, N la barra lateral, O el papel cebolla.
 - **Papel cebolla de la interfaz**: 2 atrás y 2 adelante, hasta 12, opacidad del más cercano 40 % (10–80 %), ámbar `#fd6724` antes y azul `#5f8fb4` después. La caída por distancia sigue al original (0x1404dbbc0 y 0x1404e1200): `opacidad(d) = O · (0,25 + 0,75 · (1 − (d − 1)/10))`.
 - **Colores**: ui-0 `#141312`, ui-1 `#1a1918`, ui-2 `#211f1e`, ui-3 `#2a2826`, ui-4 `#34312e`, línea `#2e2b29`/`#3a3633`, tinta `#f2e8da`/`#b5a898`/`#857a6e`, acento `#fd6724`/`#ff8a52`.
 - **Pendiente**: huesos y deformadores, herramienta Texto, punto de anclaje, cámara, rotar vista, preferencias (idioma de términos, escala de interfaz).
@@ -133,6 +133,15 @@ Medido en After Effects (captura de la persona) y decidido en `docs/planes/propi
 - **Herramienta Cámara (C)**: con ella, arrastrar en el visor o en cualquier vista 3D orbita la cámara activa (la primera capa Cámara visible); Mayús la desplaza (su X e Y, la escena sigue al puntero), Ctrl o la rueda la acercan (su Z; hacia abajo acerca). La de dos nodos gira su posición alrededor del Punto de interés (cabeceo ±85°) y al desplazarla mueve también el interés; la de un nodo gira su Rotación X/Y. Escribe claves en el cuadro actual (un paso de deshacer por gesto); sin cámara avisa. En las vistas 3D que no son la de Cámara, desplazar y acercar usan los píxeles de la pantalla y no siguen la dirección de la vista.
 - **Color sólido**: un rectángulo del tamaño del lienzo que sigue la posición, el giro y la escala de la capa.
 - **Pendiente**: las capas hijas y las colecciones no heredan la inclinación; papel cebolla y trazo en vivo no se ven en capas inclinadas.
+
+## Visor al estilo Blender
+
+Decidido por la persona: en el espacio 3D se prioriza la experiencia de Blender.
+
+- **Orbitar con el ratón**: la escena sigue al puntero (arrastrar a la derecha lleva a la derecha lo que está delante). Mayús + clic central desplaza y Ctrl + clic central acerca. Num 9 va al lado contrario; Num 4 y 6 giran en el mismo sentido que el ratón.
+- **G, S y R modales** (modo objeto sobre la capa activa; modo edición sobre trazos o píxeles elegidos): X, Y o Z bloquean un eje y Mayús + eje bloquea los otros dos (Z solo en capas 3D; al girar, Mayús no se usa); valores numéricos escritos; clic o Intro confirma, Esc o clic derecho cancela; un solo paso de deshacer. Relleno pasó a F y Rotar vista a Ctrl+R; Zoom queda sin tecla.
+- **F3**: buscador de comandos filtrado por modo objeto o edición, con el último comando primero.
+- **Herramienta Cámara (C)**: arrastrar orbita la cámara activa (dos nodos: su posición gira alrededor del Punto de interés; un nodo: gira su orientación), Mayús desplaza y Ctrl o la rueda acercan; escribe claves en el cuadro actual.
 
 ## Vista 3D
 
