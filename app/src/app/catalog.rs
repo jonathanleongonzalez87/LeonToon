@@ -102,13 +102,21 @@ impl Tool {
             Tool::Pen => Key::P,
             Tool::Shape => Key::Q,
             Tool::Eraser => Key::E,
-            Tool::Fill => Key::G,
+            Tool::Fill => Key::F,
             Tool::Picker => Key::I,
             Tool::Hand => Key::H,
             Tool::RotateView => Key::R,
-            Tool::Zoom => Key::Z,
-            Tool::Text => return None,
+            // El zoom no tiene tecla (la Z es del eje Z de G, S y R): la rueda y la lupa.
+            Tool::Zoom | Tool::Text => return None,
         })
+    }
+    /// Modificadores del atajo: Rotar vista es Ctrl+R (la R sola gira la capa, como en Blender).
+    pub(crate) fn mods(self) -> Modifiers {
+        if self == Tool::RotateView {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::NONE
+        }
     }
     pub(crate) fn letter(self) -> &'static str {
         match self {
@@ -122,16 +130,16 @@ impl Tool {
             Tool::Text => "Ctrl+T",
             Tool::Shape => "Q",
             Tool::Eraser => "E",
-            Tool::Fill => "G",
+            Tool::Fill => "F",
             Tool::Picker => "I",
             Tool::Hand => "H",
-            Tool::RotateView => "R",
-            Tool::Zoom => "Z",
+            Tool::RotateView => "Ctrl+R",
+            Tool::Zoom => "Rueda",
         }
     }
     pub(crate) fn tip(self) -> &'static str {
         match self {
-            Tool::Select => "Modo objeto: selecciona y mueve capas (crea claves; Mayús gira, Ctrl escala). Modo edición: selecciona trazos.",
+            Tool::Select => "Modo objeto: selecciona y mueve capas (crea claves; Mayús gira, Ctrl escala). Modo edición: selecciona trazos. G, S y R mueven, escalan y giran con el teclado.",
             Tool::RotateObj => "Gira la capa alrededor de su punto de anclaje (crea una clave).",
             Tool::Anchor => "Arrastra para mover el punto de anclaje (el centro de giro y escala) sin mover la capa.",
             Tool::Camera => "Orbita, desplaza y acerca la cámara activa. Pendiente.",

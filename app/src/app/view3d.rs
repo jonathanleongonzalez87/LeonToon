@@ -8,9 +8,9 @@ use crate::model::{plane_name, plane_z, CAM_DIST};
 use crate::space3d::{mat_vec, Rig};
 
 pub(super) const V3_NAMES: [&str; 8] = ["Cámara", "Usuario", "Superior", "Lateral derecha", "Frontal", "Posterior", "Lateral izquierda", "Inferior"];
-const AX_RED: Color32 = Color32::from_rgb(0xe0, 0x55, 0x3a);
-const AX_GREEN: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x69);
-const AX_BLUE: Color32 = Color32::from_rgb(0x4a, 0x8f, 0xd8);
+pub(super) const AX_RED: Color32 = Color32::from_rgb(0xe0, 0x55, 0x3a);
+pub(super) const AX_GREEN: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x69);
+pub(super) const AX_BLUE: Color32 = Color32::from_rgb(0x4a, 0x8f, 0xd8);
 
 /// Gizmo del ítem elegido: origen en pantalla y punta de cada eje (X, Y = profundidad, Z = altura).
 pub(super) struct Giz {
@@ -311,13 +311,38 @@ impl LeonApp {
         }
     }
 
+    /// G, S o R en la vista 3D: el puntero se convierte con la proyección de la vista (cuánto se mueve en pantalla cada eje de la
+    /// capa). Devuelve el centro y las direcciones de los ejes para las guías.
+    fn modal_input_3d(&mut self, ui: &egui::Ui, rect: Rect, n_w: f32) -> Option<(Pos2, [Vec2; 3])> {
+        let v = self.proj3(rect, n_w);
+        let (pw, ph) = (v.pw, v.ph);
+        let f = self.frame;
+        let l = &self.project.layers[self.cl];
+        let vl = Proj { cs: if l.is3d { v.cs } else { Rig::default() }, ..v };
+        let [cx, cy] = self.project.effective_flat_at(self.cl, f).center(pw, ph);
+        let z = l.z_at(f);
+        let o = vl.p(cx, cy, z).0;
+        let basis = [vl.p(cx + 100.0, cy, z).0 - o, vl.p(cx, cy + 100.0, z).0 - o, vl.p(cx, cy, z + 100.0).0 - o].map(|b| b / 100.0);
+        let cur = ui.ctx().input(|i| i.pointer.latest_pos()).map(|p| p.to_vec2());
+        self.modal_step(ui.ctx(), super::modal::ModalIn { cur, pivot: o.to_vec2(), basis });
+        Some((o, super::modal::dirs(basis)))
+    }
+
     // ---------- Dibujo ----------
 
     pub(super) fn viewer_3d(&mut self, ui: &mut egui::Ui, rect: Rect, resp: egui::Response, n_w: f32) {
-        self.input_3d(ui, &resp);
+        let guide = if self.modal_on() {
+            self.modal_input_3d(ui, rect, n_w)
+        } else {
+            self.input_3d(ui, &resp);
+            None
+        };
         self.paint_3d(ui, rect, n_w);
         self.viewport_hud(ui, rect);
         self.hud_3d(ui, rect);
+        if guide.is_some() {
+            self.paint_modal(&ui.painter_at(rect), rect, guide);
+        }
         if resp.hovered() {
             let ctx = ui.ctx();
             if self.giz_drag.is_some() || resp.hover_pos().map_or(false, |p| self.giz_hit(p).is_some()) {

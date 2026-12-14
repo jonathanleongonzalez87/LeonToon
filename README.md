@@ -82,7 +82,7 @@ ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plan
 
 ![La vista de cámara](docs/img/23-vista-de-camara.png)
 
-**Punto de anclaje y rotar vista.** La herramienta **Punto de anclaje** (Y) mueve el centro de giro y de escala de la capa sin moverla. **Rotar vista** (R) gira la mesa de luz como una hoja real, sin cambiar el dibujo (Mayús: de 15° en 15°; doble clic la endereza).
+**Punto de anclaje y rotar vista.** La herramienta **Punto de anclaje** (Y) mueve el centro de giro y de escala de la capa sin moverla. **Rotar vista** (Ctrl+R) gira la mesa de luz como una hoja real, sin cambiar el dibujo (Mayús: de 15° en 15°; doble clic la endereza).
 
 **Precomposición.** Un grupo de capas se convierte en su propia composición; se entra en ella para editarla y se sale con
 *Salir*, y la ruta (Escena › Precomp 1) queda a la vista.

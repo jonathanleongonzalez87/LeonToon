@@ -12,6 +12,7 @@ mod safety;
 mod start;
 mod select;
 mod rsel;
+mod modal;
 mod tcui;
 mod timecode;
 mod shell;
@@ -454,6 +455,9 @@ pub struct LeonApp {
     pdf_title: String,
     pdf_dialog: Option<String>,
     rdrag: Option<rsel::RDrag>,
+    /// Transformación modal en curso (G, S o R, Issue #217) y último cuadro en que el visor se dibujó (y si el puntero estaba encima).
+    modal: Option<modal::Session>,
+    viewer_seen: (u64, bool),
     pal_sel: usize,
     swatch_sel: Option<usize>,
     swatch_rename: Option<(usize, String)>,
@@ -866,6 +870,8 @@ impl LeonApp {
             pdf_title: String::new(),
             pdf_dialog: None,
             rdrag: None,
+            modal: None,
+            viewer_seen: (0, false),
             pal_sel: 2,
             swatch_sel: None,
             swatch_rename: None,
