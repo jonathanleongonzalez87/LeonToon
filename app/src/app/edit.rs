@@ -512,7 +512,7 @@ impl LeonApp {
     // ---------- Gestos sobre el lienzo ----------
 
     /// Punto de la escena → punto dentro del dibujo de la capa actual (deshace su animación).
-    fn local(&self, p: [f32; 2]) -> [f32; 2] {
+    pub(super) fn local(&self, p: [f32; 2]) -> [f32; 2] {
         let t = self.project.effective_at(self.cl, self.frame);
         if t.is_identity() {
             p
@@ -931,6 +931,11 @@ impl LeonApp {
             self.space_down = false;
             return;
         }
+        // G, S o R en curso: el teclado es de la operación (ejes, números, Intro, Esc).
+        if self.modal_on() {
+            self.modal_keys(ctx);
+            return;
+        }
         // Captura con cámara: F5 e Intro valen en toda la sala mientras el Live View está abierto.
         if self.sm_cap_keys(ctx) {
             return;
@@ -1103,13 +1108,23 @@ impl LeonApp {
             if self.main_toolhead() {
                 for t in Tool::ALL {
                     if let Some(key) = t.key() {
-                        if k(none, key) {
+                        if k(t.mods(), key) {
                             self.set_tool(t);
                         }
                     }
                 }
             }
             return;
+        }
+        // G, S y R: mover, escalar y girar con el teclado, como en Blender (con el puntero sobre el visor).
+        if k(none, Key::G) {
+            self.modal_start(super::modal::Kind::Move);
+        }
+        if k(none, Key::S) {
+            self.modal_start(super::modal::Kind::Scale);
+        }
+        if k(none, Key::R) {
+            self.modal_start(super::modal::Kind::Rotate);
         }
         // Mayús+Tab sale de la precomposición. Tab entra si la capa actual es una; si no, cambia entre modo objeto y edición.
         if self.project.in_comp() && k(Modifiers::SHIFT, Key::Tab) {
@@ -1142,7 +1157,7 @@ impl LeonApp {
         }
         for t in Tool::ALL {
             if let Some(key) = t.key() {
-                if k(none, key) {
+                if k(t.mods(), key) {
                     self.set_tool(t);
                 }
             }

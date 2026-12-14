@@ -12,6 +12,7 @@ impl LeonApp {
         self.pen_housekeeping();
         let rect = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+        self.viewer_seen = (self.frame_no, resp.hovered());
         // Zona útil para centrar la hoja: sin la barra lateral N.
         let n_w = self.sz.n * panel_t(&ctx, "nside", self.show_n);
         let vrect = Rect::from_min_max(rect.min, Pos2::new((rect.max.x - n_w).max(rect.min.x + 100.0), rect.max.y));
@@ -84,7 +85,12 @@ impl LeonApp {
 
         let primary = ctx.input(|i| i.pointer.primary_down());
         let (shift, command) = ctx.input(|i| (i.modifiers.shift, i.modifiers.command));
-        if !panning && !matches!(self.tool, Tool::Zoom | Tool::RotateView) && resp.is_pointer_button_down_on() && primary {
+        if self.modal_on() {
+            // G, S o R en curso: el ratón maneja el valor y el clic lo acepta (no se dibuja ni se mueve nada por su cuenta).
+            let cur = ctx.input(|i| i.pointer.latest_pos()).map(|p| Vec2::from(to_canvas(p)));
+            let inp = self.modal_in_2d(cur);
+            self.modal_step(&ctx, inp);
+        } else if !panning && !matches!(self.tool, Tool::Zoom | Tool::RotateView) && resp.is_pointer_button_down_on() && primary {
             if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
                 let cp = to_canvas(p);
                 if self.gesture.is_none() {
@@ -151,6 +157,12 @@ impl LeonApp {
             painter.text(rect.left_bottom() + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, "Reproduciendo…", FontId::proportional(12.0), ACCENT2);
         }
         self.viewport_hud(ui, rect);
+        if self.modal_on() {
+            let pv = self.project.pivot_at(self.cl, self.frame);
+            let rot = egui::emath::Rot2::from_angle(turn.angle);
+            let guide = (turn.apply(Pos2::new(origin.x + pv[0] * z, origin.y + pv[1] * z)), super::modal::dirs(super::modal::BASIS_2D).map(|d| rot * d));
+            self.paint_modal(&painter, rect, Some(guide));
+        }
         // Cursor de la herramienta
         if let Some(hp) = resp.hover_pos() {
             let rad = match self.tool {

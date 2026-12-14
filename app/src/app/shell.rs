@@ -716,6 +716,7 @@ impl LeonApp {
                 ("", self.tool.name().to_string()),
                 ("Tab", if self.obj_mode { "Modo edición".into() } else { "Modo objeto".into() }),
                 ("Mayús+A", "Agregar capa".into()),
+                ("G / S / R", "Mover / Escalar / Girar".into()),
                 ("Rueda", "Zoom".into()),
                 ("Clic central", "Desplazar".into()),
                 ("T / N", "Paneles".into()),
