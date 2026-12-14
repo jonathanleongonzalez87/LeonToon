@@ -600,7 +600,7 @@ impl LeonApp {
                 self.anim_panel(ui);
             }
             RightKind::Comp => {
-                muted(ui, "Vista 3D: clic central o Alt+arrastrar orbita; rueda acerca; Num 1, 3, 7 y 0 cambian de vista. La etiqueta 2D / BG / MG / FG de cada capa la pone en profundidad. Mayús+A agrega una Cámara. La luz y la profundidad de campo quedan pendientes.");
+                muted(ui, "Vista 3D (como Blender): clic central orbita, Mayús+clic central desplaza, Ctrl+clic central acerca; la rueda acerca; Num 1, 3, 7 y 0 cambian de vista, Num 9 va al lado contrario. La etiqueta 2D / BG / MG / FG de cada capa la pone en profundidad. Mayús+A agrega una Cámara. La luz y la profundidad de campo quedan pendientes.");
                 panel_header(ui, "Capa");
                 self.column_panel(ui);
                 panel_header(ui, "Esquema");

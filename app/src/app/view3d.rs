@@ -62,6 +62,26 @@ impl Proj {
     }
 }
 
+/// El modo de vista del lado contrario (3 lateral ↔ 6 izquierda, 4 frontal ↔ 5 posterior, 2 superior ↔ 7 inferior); la cámara y
+/// la vista de usuario no tienen uno fijo.
+pub(super) fn opposite_view(v: u8) -> Option<u8> {
+    match v {
+        2 => Some(7),
+        7 => Some(2),
+        3 => Some(6),
+        6 => Some(3),
+        4 => Some(5),
+        5 => Some(4),
+        _ => None,
+    }
+}
+
+/// Cuánto gira la vista 3D al arrastrar `d` píxeles, como Blender: la escena sigue al puntero (arrastrar a la derecha lleva
+/// el frente hacia la derecha; hacia abajo, lo de delante baja y se ve más de arriba).
+pub(super) fn orbit_delta(d: Vec2) -> (f32, f32) {
+    (-d.x * 0.35, d.y * 0.35)
+}
+
 impl LeonApp {
     fn cam_state(&self) -> Rig {
         self.project.camera_rig(self.frame)
@@ -102,6 +122,19 @@ impl LeonApp {
         self.pitch = pitch;
     }
 
+    /// Num 9, como en Blender: pasa al lado contrario de la vista (frontal ↔ posterior, derecha ↔ izquierda, superior ↔ inferior;
+    /// en la vista de usuario gira medio giro por detrás y vuelve a mirar desde el lado opuesto).
+    fn flip_view_3d(&mut self) {
+        match opposite_view(self.v3) {
+            Some(v) => self.set_v3(v),
+            None if self.v3 == 0 => self.say("La vista de cámara no tiene lado contrario"),
+            None => {
+                self.yaw += 180.0;
+                self.pitch = -self.pitch;
+            }
+        }
+    }
+
     pub(super) fn toggle_view3d(&mut self) {
         self.view3d = !self.view3d;
         if self.view3d {
@@ -130,11 +163,13 @@ impl LeonApp {
             self.set_v3(7);
         } else if k(none, Key::Num0) {
             self.set_v3(0);
+        } else if k(none, Key::Num9) {
+            self.flip_view_3d();
         } else if k(none, Key::Num5) {
             self.ortho = !self.ortho;
             self.say(if self.ortho { "Vista ortográfica" } else { "Vista en perspectiva" });
         }
-        for (key, dy, dp) in [(Key::Num4, 15.0, 0.0), (Key::Num6, -15.0, 0.0), (Key::Num8, 0.0, -15.0), (Key::Num2, 0.0, 15.0)] {
+        for (key, dy, dp) in [(Key::Num4, -15.0, 0.0), (Key::Num6, 15.0, 0.0), (Key::Num8, 0.0, -15.0), (Key::Num2, 0.0, 15.0)] {
             if k(none, key) {
                 self.yaw += dy;
                 self.pitch = (self.pitch + dp).clamp(-85.0, 85.0);
@@ -261,11 +296,17 @@ impl LeonApp {
             if space {
                 self.space_panned = true;
             }
+        } else if resp.dragged_by(egui::PointerButton::Middle) && ctx.input(|i| i.modifiers.shift) {
+            // Como en Blender: Mayús + botón central desplaza la vista.
+            self.pan3 += resp.drag_delta();
+        } else if resp.dragged_by(egui::PointerButton::Middle) && ctx.input(|i| i.modifiers.command) {
+            // Ctrl + botón central acerca y aleja (arrastrar hacia abajo acerca).
+            self.zoom3 = (self.zoom3 * 1.01f32.powf(resp.drag_delta().y)).clamp(0.1, 4.0);
         } else if resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Primary) {
-            let d = resp.drag_delta();
+            let (dyaw, dpitch) = orbit_delta(resp.drag_delta());
             let _ = alt;
-            self.yaw += d.x * 0.35;
-            self.pitch = (self.pitch + d.y * 0.35).clamp(-85.0, 85.0);
+            self.yaw += dyaw;
+            self.pitch = (self.pitch + dpitch).clamp(-85.0, 85.0);
             self.v3 = 1;
         }
     }
@@ -612,7 +653,7 @@ impl LeonApp {
             }
         });
         hud::pill_frame().show(&mut c, |ui| {
-            ui.label(RichText::new("Clic central: orbitar").size(12.0).color(MU));
+            ui.label(RichText::new("Clic central: orbitar · Mayús: desplazar · Ctrl: acercar").size(12.0).color(MU));
         });
     }
 }
@@ -622,6 +663,33 @@ mod tests {
     use super::*;
     use crate::model::{Interp, Layer, Project};
     use crate::tracks::Prop;
+
+    #[test]
+    fn num_9_va_al_lado_contrario_y_volver_a_pulsarla_regresa() {
+        for v in 2..=7u8 {
+            let o = opposite_view(v).expect("lado contrario");
+            assert_ne!(o, v);
+            assert_eq!(opposite_view(o), Some(v));
+        }
+        assert_eq!(opposite_view(0), None);
+        assert_eq!(opposite_view(1), None);
+    }
+
+    /// Orbitar como Blender (Issue #208): la escena sigue al puntero. Arrastrar a la derecha lleva a la derecha lo que está
+    /// delante (cerca de la cámara); arrastrar hacia abajo baja lo de delante.
+    #[test]
+    fn orbitar_con_el_raton_sigue_al_puntero_como_blender() {
+        let proj = |yaw: f32, pit: f32| Proj { cam_view: false, cs: Rig::default(), yaw, pit, ortho: false, pw: 400.0, ph: 200.0, cx: 0.0, cy: 0.0, k: 1.0 };
+        let near = |v: &Proj| v.p(200.0, 100.0, -400.0).0; // un punto delante del centro
+        let (yaw, pit) = (-32.0, 16.0);
+        let before = near(&proj(yaw, pit));
+        let (dy, dp) = orbit_delta(Vec2::new(40.0, 0.0));
+        let right = near(&proj(yaw + dy, pit + dp));
+        assert!(right.x > before.x, "a la derecha: lo de delante va a la derecha ({} -> {})", before.x, right.x);
+        let (dy, dp) = orbit_delta(Vec2::new(0.0, 40.0));
+        let down = near(&proj(yaw + dy, pit + dp));
+        assert!(down.y > before.y, "hacia abajo: lo de delante baja ({} -> {})", before.y, down.y);
+    }
 
     #[test]
     fn en_la_vista_de_camara_una_capa_inclinada_se_proyecta_como_su_homografia() {
