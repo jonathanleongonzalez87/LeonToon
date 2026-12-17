@@ -3,7 +3,7 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.7.0**.
+actual es la **0.7.1**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
@@ -116,10 +116,12 @@ y alrededor las hojas de exposición y la tira de fotos.
 ## Storyboard y animatic
 
 El **storyboard** muestra los planos como miniaturas con nombre y duración; se reordenan arrastrando el número, y se puede dibujar directamente sobre ellas.
+El panel **Vista previa** de la sala Storyboard muestra el plano bajo el cabezal, con su número y, en las transiciones, el resultado y su nombre. En todas las líneas de tiempo el zoom horizontal baja hasta ver todo el contenido; el botón **Ajustar** lo deja todo a la vista, y las barras de desplazamiento tienen asas en los extremos para cambiar el zoom (el centro desplaza y el doble clic ajusta).
+
 La línea de tiempo del storyboard da la duración de cada plano y su cámara, y *Crear animatic* arma con ellos la composición del animatic.
 Cada plano lleva su escena y su número (editables, con «Renumerar de 10 en 10» para poder intercalar planos), y el storyboard se exporta a **PDF**: hojas A4 con la miniatura de cada plano y sus textos.
 La línea de tiempo del storyboard se **reproduce con la barra espaciadora** y con sus botones de transporte: la cabeza avanza, el visor del plano muestra el plano que va debajo y el audio suena sincronizado. El título del **PDF** es el nombre del proyecto por defecto y se edita en el panel «Datos del plano» y en el diálogo de exportar.
-El **audio** (WAV, MP3, FLAC, OGG y AAC/M4A) se importa como una capa de audio («+ Audio» en la línea de tiempo del storyboard, «Importar audio…» en el panel del animatic o Mayús+A): su barra muestra la onda y se mueve y recorta como cualquier capa, suena al reproducir con la imagen siguiendo al sonido, y se mezcla en el MP4 al exportar (hace falta ffmpeg). Una capa de audio tiene **sus propias propiedades**, no las de imagen: **Ganancia** en dB (la onda de la barra la refleja), **Paneo**, **ecualizador** de tres bandas (agudos, medios, graves), **Mute (M)** y **Solo (S)**, y **FX** de reverberación y eco. Todos los valores se pueden animar con claves (cronómetro y ◆, también en las filas de propiedades de la línea de tiempo). El ejemplo del animatic trae una mezcla breve con sonidos reales: música ambiental, ambiente de escena y los «boings» de A y B recortados al cuadro exacto del bote, con la música bajando mientras hablan.
+El **audio** (WAV, MP3, FLAC, OGG y AAC/M4A) se importa como una capa de audio («+ Audio» en la línea de tiempo del storyboard, «Importar audio…» en el panel del animatic o Mayús+A): su barra muestra la onda y se mueve y recorta como cualquier capa (en la línea de tiempo del storyboard cada audio tiene su propia fila: se arrastra para moverlo, se recortan sus bordes, «Dividir audio» lo corta en el cabezal y Mayús pega a los bordes de los planos), suena al reproducir con la imagen siguiendo al sonido, y se mezcla en el MP4 al exportar (hace falta ffmpeg). Una capa de audio tiene **sus propias propiedades**, no las de imagen: **Ganancia** en dB (la onda de la barra la refleja), **Paneo**, **ecualizador** de tres bandas (agudos, medios, graves), **Mute (M)** y **Solo (S)**, y **FX** de reverberación y eco. Todos los valores se pueden animar con claves (cronómetro y ◆, también en las filas de propiedades de la línea de tiempo). El ejemplo del animatic trae una mezcla breve con sonidos reales: música ambiental, ambiente de escena y los «boings» de A y B recortados al cuadro exacto del bote, con la música bajando mientras hablan.
 
 Desde la pantalla de inicio se abre **«Ejemplo: Animatic con bocetos (A y B)»**: la historia de la pelota en seis planos dibujados como bocetos en mapa de bits (lápiz y marcador), con el Personaje A (roja) y el Personaje B (azul), sus textos, fundidos, cámara y el animatic ya creado.
 
