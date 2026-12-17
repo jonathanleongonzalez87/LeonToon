@@ -1197,6 +1197,23 @@ impl Layer {
         d
     }
 
+    /// Recorta el principio de la barra hasta el cuadro `new_in` (sin pasar del final de la capa en una composición de `len` cuadros).
+    /// En un audio, la capa empieza más tarde pero sigue sonando lo mismo desde ese punto del archivo: `offset` avanza lo recortado
+    /// y no se puede ir antes del principio del archivo.
+    pub fn trim_in(&mut self, new_in: u32, len: u32, fps: f32) {
+        let new_in = new_in.min(self.out_frame(len));
+        match (self.kind, self.audio.as_mut()) {
+            (LayerKind::Audio, Some(a)) => {
+                let delta = (new_in as f32 - self.in_f as f32) / fps.max(1.0);
+                let off = (a.offset + delta).max(0.0);
+                let applied = ((off - a.offset) * fps.max(1.0)).round() as i64;
+                a.offset = off;
+                self.in_f = (self.in_f as i64 + applied).max(0) as u32;
+            }
+            _ => self.in_f = new_in,
+        }
+    }
+
     /// Convierte las claves de proyectos anteriores (una sola pista) en pistas por propiedad.
     pub fn migrate_legacy(&mut self) {
         if !self.legacy_xform.is_empty() {
@@ -3510,5 +3527,49 @@ mod animatic_sync_tests {
         // 50 cuadros a 25 fps = 2 s más adentro del archivo.
         assert!((p.layers[0].audio.as_ref().unwrap().offset - 3.0).abs() < 1e-4);
         assert!((p.layers[1].audio.as_ref().unwrap().offset - 1.0).abs() < 1e-4);
+    }
+
+    fn audio_layer(in_f: u32, out: Option<u32>, offset: f32) -> Layer {
+        let mut l = Layer::new("Voz");
+        l.kind = LayerKind::Audio;
+        l.audio = Some(AudioRef { offset, ..Default::default() });
+        l.in_f = in_f;
+        l.out_f = out;
+        l
+    }
+
+    #[test]
+    fn recortar_el_principio_de_un_audio_avanza_el_offset_y_nunca_va_antes_del_archivo() {
+        let mut l = audio_layer(10, Some(59), 0.0);
+        l.trim_in(35, 100, 25.0);
+        assert_eq!(l.in_f, 35);
+        assert!((l.audio.as_ref().unwrap().offset - 1.0).abs() < 1e-4);
+        // Alargarlo hacia atrás devuelve el offset y, sin offset, no se puede pasar del principio del archivo.
+        l.trim_in(10, 100, 25.0);
+        assert_eq!(l.in_f, 10);
+        assert!(l.audio.as_ref().unwrap().offset.abs() < 1e-4);
+        l.trim_in(2, 100, 25.0);
+        assert_eq!(l.in_f, 10, "sin audio antes del inicio del archivo no se puede alargar");
+        // No pasa del final de la barra.
+        l.trim_in(500, 100, 25.0);
+        assert_eq!(l.in_f, 59);
+    }
+
+    #[test]
+    fn mover_un_audio_no_pasa_del_cuadro_cero_y_cortar_conserva_la_suma_de_duraciones() {
+        let mut p = Project::blank(320, 180, 25, 200);
+        p.layers.insert(0, audio_layer(20, Some(119), 0.5));
+        assert_eq!(p.layers[0].shift_time(-500), -20);
+        assert_eq!((p.layers[0].in_f, p.layers[0].out_f), (0, Some(99)));
+        assert_eq!(p.layers[0].shift_time(30), 30);
+        assert_eq!((p.layers[0].in_f, p.layers[0].out_f), (30, Some(129)));
+        assert!((p.layers[0].audio.as_ref().unwrap().offset - 0.5).abs() < 1e-4, "mover no recorta el audio");
+        let total = 129 - 30 + 1;
+        assert_eq!(p.split_layer(0, 80), Some(0));
+        let (b, a) = (&p.layers[1], &p.layers[0]);
+        assert_eq!((b.in_f, b.out_f), (30, Some(79)));
+        assert_eq!((a.in_f, a.out_f), (80, Some(129)));
+        assert_eq!((b.out_f.unwrap() - b.in_f + 1) + (a.out_f.unwrap() - a.in_f + 1), total);
+        assert!((a.audio.as_ref().unwrap().offset - 2.5).abs() < 1e-4);
     }
 }

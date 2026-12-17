@@ -703,7 +703,19 @@ impl LeonApp {
                     self.project.storyboard.swap(i, i + 1);
                     self.sb_sel = i + 1;
                 }
-                if pill(ui, "+ Audio", false).on_hover_text("Importa un audio (WAV, MP3, FLAC, OGG o AAC) como capa de audio, desde el cuadro actual").clicked() {
+                if self.project.layers.iter().any(|l| l.kind == LayerKind::Audio) {
+                    if pill(ui, "Dividir audio", false).on_hover_text("Corta el audio elegido por la cabeza de reproducción en dos capas").clicked() {
+                        self.split_audio_at_head();
+                    }
+                    if pill(ui, "Quitar audio", false).on_hover_text("Quita el audio elegido (haz clic en su barra para elegirlo)").clicked() {
+                        if self.project.layers.get(self.cl).map_or(false, |l| l.kind == LayerKind::Audio) {
+                            self.delete_layer();
+                        } else {
+                            self.say("Haz clic en la barra de un audio para elegirlo");
+                        }
+                    }
+                }
+                if pill(ui, "+ Audio", false).on_hover_text("Importa un audio (WAV, MP3, FLAC, OGG o AAC) como capa de audio, desde la cabeza de reproducción: cada audio queda en su propia pista").clicked() {
                     self.import_audio();
                 }
                 ui.separator();
@@ -714,6 +726,70 @@ impl LeonApp {
                 muted(ui, format!("· {} planos · {:.1} s", n, self.sbt_total()));
             });
         });
+    }
+
+    /// El cuadro de la cabeza de reproducción: en la sala Storyboard el de la tira (segundos), en las demás el cuadro actual.
+    pub(super) fn head_frame(&self) -> u32 {
+        if self.room_kind() == RoomKind::Story {
+            (self.sbt_t.max(0.0) * self.project.fps.max(1) as f32).floor() as u32
+        } else {
+            self.frame
+        }
+    }
+
+    /// Aplica lo que se arrastró en las barras de audio: mover (nuevo cuadro de entrada), recortar el principio y recortar el final
+    /// (último cuadro). Si el audio acaba más allá del proyecto, se alarga el proyecto.
+    fn apply_audio_edits(&mut self, mv: Option<(usize, i64)>, trim_in: Option<(usize, i64)>, trim_out: Option<(usize, i64)>) {
+        let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
+        let mut end = 0u32;
+        if let Some((li, f)) = mv {
+            if let Some(l) = self.project.layers.get_mut(li).filter(|l| l.kind == LayerKind::Audio && !l.locked) {
+                l.shift_time((f - l.in_f as i64).clamp(-(l.in_f as i64), 100_000) as i32);
+                end = end.max(l.out_frame(len) + 1);
+            }
+        }
+        if let Some((li, f)) = trim_in {
+            if let Some(l) = self.project.layers.get_mut(li).filter(|l| l.kind == LayerKind::Audio && !l.locked) {
+                l.trim_in(f.max(0) as u32, len, fps);
+            }
+        }
+        if let Some((li, f)) = trim_out {
+            let secs = self.project.layers.get(li).and_then(|l| l.audio.as_ref()).and_then(|a| a.resolve(self.project.base_dir.as_deref())).and_then(|p| self.audio.cache.get(&p).map(|e| e.clip.secs()));
+            if let Some(l) = self.project.layers.get_mut(li).filter(|l| l.kind == LayerKind::Audio && !l.locked) {
+                let max = secs.map_or(99_999, |s| crate::audio::max_out_frame(l.in_f, l.audio.as_ref().map_or(0.0, |a| a.offset), s, fps));
+                let o = (f.max(0) as u32).clamp(l.in_f, max.min(99_999));
+                l.out_f = Some(o);
+                end = end.max(o + 1);
+            }
+        }
+        if end > self.project.length {
+            self.project.length = end.min(100_000);
+        }
+    }
+
+    /// Corta en la cabeza el audio elegido (o, si no hay uno elegido bajo la cabeza, todos los que pasan por ahí) en dos capas.
+    fn split_audio_at_head(&mut self) {
+        let at = self.head_frame();
+        let len = self.project.length;
+        let under = |l: &crate::model::Layer| l.kind == LayerKind::Audio && !l.locked && at > l.in_f && at <= l.out_frame(len);
+        let mut targets: Vec<usize> = match self.project.layers.get(self.cl) {
+            Some(l) if under(l) => vec![self.cl],
+            _ => self.project.layers.iter().enumerate().filter(|(_, l)| under(l)).map(|(i, _)| i).collect(),
+        };
+        if targets.is_empty() {
+            self.say("Para dividir el audio, pon la cabeza de reproducción dentro de su barra (clic en la regla)");
+            return;
+        }
+        targets.sort_unstable();
+        self.checkpoint();
+        self.lsel.clear();
+        for &li in targets.iter().rev() {
+            self.project.split_layer(li, at);
+        }
+        if targets.len() == 1 {
+            self.cl = targets[0];
+        }
+        self.say(format!("Audio dividido en el cuadro {}", at + 1));
     }
 
     /// Parte el plano `i` en dos por la cabeza de reproducción: la copia es el trozo de la derecha.
@@ -768,8 +844,33 @@ impl LeonApp {
         let mut trans_set: Option<(usize, &'static str)> = None;
         let playing = if animatic { self.playing } else { self.story_playing };
         // Pista de audio: las capas de audio de la composición, con su onda.
-        let audio_items = crate::audio::collect(&self.project);
-        let audio_h = if audio_items.is_empty() { 0.0 } else { 40.0 };
+        // Una fila por capa de audio (la de arriba de la lista, arriba): índice de capa, audio, primer y último cuadro, y si está bloqueada.
+        let audio_rows: Vec<(usize, crate::audio::Item, u32, u32, bool)> = self
+            .project
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.kind == LayerKind::Audio)
+            .filter_map(|(li, l)| crate::audio::item_of(&self.project, l, 0, self.project.length).map(|it| (li, it, l.in_f, l.out_frame(self.project.length), l.locked)))
+            .collect();
+        const AUDIO_ROW: f32 = 36.0;
+        let audio_h = audio_rows.len() as f32 * AUDIO_ROW;
+        // Bordes de los planos en cuadros (a lo que se pega el audio con Mayús).
+        let edges: Vec<u32> = {
+            let mut acc = 0u32;
+            let mut v = vec![0];
+            for i in 0..n {
+                acc += crate::animatic::panel_frames(&self.project.storyboard[i], self.project.fps.max(1));
+                v.push(acc);
+            }
+            v
+        };
+        let snap = ui.input(|i| i.modifiers.shift);
+        let selected_audio = self.project.layers.get(self.cl).map_or(false, |l| l.kind == LayerKind::Audio).then_some(self.cl);
+        let (mut a_select, mut a_begin): (Option<usize>, bool) = (None, false);
+        let mut a_move: Option<(usize, i64)> = None;
+        let mut a_trim_in: Option<(usize, i64)> = None;
+        let mut a_trim_out: Option<(usize, i64)> = None;
         // Ctrl + rueda: zoom horizontal; Alt + rueda: zoom vertical. La rueda sola desplaza (con Mayús, de lado).
         let area = ui.available_rect_before_wrap();
         let (ctrl, alt, dy) = ui.input(|i| (i.modifiers.command, i.modifiers.alt, i.raw_scroll_delta.y));
@@ -797,7 +898,8 @@ impl LeonApp {
         let sa_out = sa.show(ui, |ui| {
             let (ruler_h, cam_h, trans_h) = (20.0, 20.0, 24.0);
             let clip_h = ((ui.available_height() - ruler_h - cam_h - trans_h - 18.0).clamp(46.0, 120.0) * vz).clamp(30.0, 360.0);
-            let width = (total * pps + 120.0).max(ui.available_width());
+            let audio_end = audio_rows.iter().map(|r| (r.1.start + r.1.len) * pps).fold(0.0f32, f32::max);
+            let width = (total * pps + 120.0).max(audio_end + 120.0).max(ui.available_width());
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ruler_h + clip_h + cam_h + trans_h + audio_h + 12.0), Sense::hover());
             let painter = ui.painter_at(rect);
             let id = ui.id();
@@ -922,16 +1024,79 @@ impl LeonApp {
                 }
                 x += cwid;
             }
-            // Pista de audio: una barra por audio, con su onda (se mueven y se recortan en la línea de tiempo de montaje).
-            for it in &audio_items {
-                let bar = Rect::from_min_size(Pos2::new(rect.min.x + it.start * pps, trans_top + trans_h + 3.0), Vec2::new((it.len * pps).max(4.0), audio_h - 4.0));
-                painter.rect_filled(bar, 3.0, Color32::from_rgb(0x6f, 0xc3, 0xd8).gamma_multiply(0.45));
-                painter.rect_stroke(bar, 3.0, stk(1.0, Color32::from_rgb(0x6f, 0xc3, 0xd8)), EStrokeKind::Inside);
+            // Pistas de audio: una fila por capa, con su onda. Arrastrar la barra la mueve; sus bordes la recortan (Mayús pega a los
+            // bordes de los planos); un clic la elige.
+            for (k, (li, it, first, last, locked)) in audio_rows.iter().enumerate() {
+                let y = trans_top + trans_h + 3.0 + k as f32 * AUDIO_ROW;
+                let bar = Rect::from_min_size(Pos2::new(rect.min.x + it.start * pps, y), Vec2::new((it.len * pps).max(4.0), AUDIO_ROW - 4.0));
+                let sel = selected_audio == Some(*li);
+                let base = Color32::from_rgb(0x6f, 0xc3, 0xd8);
+                painter.rect_filled(bar, 3.0, base.gamma_multiply(if sel { 0.7 } else { 0.45 }));
                 if let Some(e) = self.audio.cache.get(&it.path) {
                     super::audioui::paint_wave(&painter, bar, e, 1.0 / pps, it.offset, Color32::from_black_alpha(170), &|t| (it.gain_lin(it.start + t), it.muted(it.start + t)));
                 }
-                let name = it.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                painter.rect_stroke(bar, 3.0, stk(if sel { 2.0 } else { 1.0 }, if sel { ACCENT } else { base }), EStrokeKind::Inside);
+                let name = self.project.layers[*li].name.clone();
                 painter.with_clip_rect(bar).text(bar.min + Vec2::new(4.0, 2.0), Align2::LEFT_TOP, name, FontId::proportional(10.0), TX);
+                if *locked {
+                    continue;
+                }
+                let ew = (bar.width() / 3.0).min(7.0);
+                let left = Rect::from_min_max(bar.min, Pos2::new(bar.min.x + ew, bar.max.y));
+                let right = Rect::from_min_max(Pos2::new(bar.max.x - ew, bar.min.y), bar.max);
+                let body = Rect::from_min_max(Pos2::new(left.max.x, bar.min.y), Pos2::new(right.min.x, bar.max.y));
+                let (bid, lid, rid) = (id.with(("sbt_au", li)), id.with(("sbt_au_l", li)), id.with(("sbt_au_r", li)));
+                let br = ui.interact(body, bid, Sense::click_and_drag());
+                let lr = ui.interact(left, lid, Sense::drag());
+                let rr = ui.interact(right, rid, Sense::drag());
+                for (r, er) in [(left, &lr), (right, &rr)] {
+                    if er.hovered() || er.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        painter.rect_filled(r.shrink2(Vec2::new(1.0, 4.0)), 2.0, ACCENT);
+                    }
+                }
+                if br.hovered() && !br.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                let tol = (10.0 / pps * fps).ceil().max(1.0) as u32;
+                let frame_at = |x: f32| ((x - rect.min.x) / pps * fps).round() as i64;
+                if br.clicked() || br.drag_started() || lr.drag_started() || rr.drag_started() {
+                    a_select = Some(*li);
+                }
+                if br.drag_started() || lr.drag_started() || rr.drag_started() {
+                    a_begin = true;
+                }
+                if br.drag_started() {
+                    if let Some(pp) = br.interact_pointer_pos() {
+                        ui.memory_mut(|m| m.data.insert_temp(bid, pp.x - bar.min.x));
+                    }
+                }
+                if br.dragged() {
+                    if let (Some(pp), Some(grab)) = (br.interact_pointer_pos(), ui.memory(|m| m.data.get_temp::<f32>(bid))) {
+                        let t = frame_at(pp.x - grab);
+                        let t = if snap {
+                            let lenf = (*last as i64 - *first as i64) + 1;
+                            let (s1, s2) = (crate::audio::snap_frame(t, &edges, tol), crate::audio::snap_frame(t + lenf, &edges, tol) - lenf);
+                            if s1 != t && (s2 == t || (s1 - t).abs() <= (s2 - t).abs()) { s1 } else { s2 }
+                        } else {
+                            t
+                        };
+                        a_move = Some((*li, t.max(0)));
+                    }
+                }
+                if lr.dragged() {
+                    if let Some(pp) = lr.interact_pointer_pos() {
+                        let t = frame_at(pp.x);
+                        a_trim_in = Some((*li, if snap { crate::audio::snap_frame(t, &edges, tol) } else { t }.max(0)));
+                    }
+                }
+                if rr.dragged() {
+                    if let Some(pp) = rr.interact_pointer_pos() {
+                        let t = frame_at(pp.x);
+                        a_trim_out = Some((*li, if snap { crate::audio::snap_frame(t, &edges, tol) } else { t } - 1));
+                    }
+                }
+                br.on_hover_text("Audio: arrastra para moverlo, los bordes lo recortan (Mayús pega a los planos). «Dividir audio» lo corta en la cabeza");
             }
             // Reordenar: el plano arrastrado se suelta antes o después de otro, según dónde esté el cursor.
             if let Some(from) = self.sbt_drag {
@@ -969,6 +1134,15 @@ impl LeonApp {
                 self.sbt_t = t;
             }
         }
+        if let Some(li) = a_select {
+            self.cl = li;
+            self.lsel.clear();
+            self.sel = None;
+        }
+        if a_begin {
+            self.checkpoint();
+        }
+        self.apply_audio_edits(a_move, a_trim_in, a_trim_out);
         if let Some(i) = select {
             self.sb_sel = i;
         }

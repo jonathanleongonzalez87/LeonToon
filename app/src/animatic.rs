@@ -171,6 +171,82 @@ pub fn build_sized(panels: &[Panel], fps: u32, width: f32) -> Built {
     clips.extend(blacks.into_iter().rev());
     Built { layers: clips, length: start.max(1) }
 }
+/// Qué se ve en un cuadro del animatic: el plano que corresponde y, si hay una transición en curso, el plano anterior, el tipo y
+/// su avance. Sigue los mismos tiempos que `build_sized`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shot {
+    /// Plano al que pertenece el cuadro; durante una transición, el plano al que se va.
+    pub idx: usize,
+    /// Plano de procedencia, tipo y avance 0..1 si el cuadro cae dentro de una transición con el plano anterior.
+    pub trans: Option<(usize, Trans, f32)>,
+    /// Cuadro dentro del plano (desde 0) y cuadros que dura.
+    pub in_panel: u32,
+    pub len: u32,
+}
+
+/// El plano (y la transición, si la hay) del cuadro `f` del animatic. `None` si no hay planos. Pasado el final, el último plano.
+pub fn locate(panels: &[Panel], fps: u32, f: u32) -> Option<Shot> {
+    let fps = fps.max(1);
+    if panels.is_empty() {
+        return None;
+    }
+    let lens: Vec<u32> = panels.iter().map(|p| panel_frames(p, fps)).collect();
+    let mut start = 0u32;
+    let mut idx = panels.len() - 1;
+    for (i, l) in lens.iter().enumerate() {
+        if f < start + l {
+            idx = i;
+            break;
+        }
+        start += l;
+        if i + 1 == panels.len() {
+            // Fuera del final: se queda en el último cuadro del último plano.
+            start -= l;
+        }
+    }
+    let f = f.min(start + lens[idx] - 1);
+    let len = lens[idx];
+    let in_panel = f - start;
+    let mut shot = Shot { idx, trans: None, in_panel, len };
+    // Transición que entra a este plano (solapada por delante de su inicio) o que sale de él hacia el siguiente.
+    let tr_of = |i: usize| -> Trans {
+        let mut t = if i > 0 { kind(&panels[i].trans) } else { Trans::Cut };
+        if matches!(t, Trans::Slide | Trans::Push) && (panels[i].cam.is_some() || panels[i - 1].cam.is_some()) {
+            t = Trans::Fade;
+        }
+        t
+    };
+    if idx + 1 < panels.len() {
+        let t = tr_of(idx + 1);
+        let next_len = lens[idx + 1];
+        let end = start + len;
+        match t {
+            Trans::Fade | Trans::Slide | Trans::Push => {
+                let ov = fade_frames(fps).min(next_len).min(len);
+                if ov > 0 && f >= end - ov {
+                    // El plano siguiente ya está entrando: se muestra como actual con el anterior debajo.
+                    shot = Shot { idx: idx + 1, trans: Some((idx, t, (f - (end - ov)) as f32 / ov as f32)), in_panel: 0, len: next_len };
+                }
+            }
+            Trans::DipBlack => {
+                let h = (fade_frames(fps) / 2).max(1).min(len).min(next_len);
+                if f >= end - h {
+                    shot = Shot { idx: idx + 1, trans: Some((idx, t, (f - (end - h)) as f32 / (2 * h) as f32)), in_panel: 0, len: next_len };
+                }
+            }
+            Trans::Cut => {}
+        }
+    }
+    if shot.idx == idx && idx > 0 && shot.trans.is_none() && tr_of(idx) == Trans::DipBlack {
+        // Primera mitad... ya cubierta arriba; aquí la segunda mitad: el plano nuevo se enciende desde el negro.
+        let h = (fade_frames(fps) / 2).max(1).min(lens[idx - 1]).min(len);
+        if in_panel < h {
+            shot.trans = Some((idx - 1, Trans::DipBlack, (h + in_panel) as f32 / (2 * h) as f32));
+        }
+    }
+    Some(shot)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,4 +378,47 @@ mod tests {
         assert_eq!(dos.in_f, 12);
         assert_eq!(dos.tracks.eval(12).o, 0.0, "es un fundido, no un empujón");
         assert_eq!(dos.tracks.eval(12).x, 0.0);
-    }}
+    }
+
+    #[test]
+    fn el_cuadro_cae_en_su_plano_y_pasado_el_final_se_queda_en_el_ultimo() {
+        let ps = [panel("a", 1.0, ""), panel("b", 2.0, "Corte")];
+        let s = locate(&ps, 24, 0).unwrap();
+        assert_eq!((s.idx, s.in_panel, s.len, s.trans), (0, 0, 24, None));
+        let s = locate(&ps, 24, 24).unwrap();
+        assert_eq!((s.idx, s.in_panel, s.len), (1, 0, 48));
+        let s = locate(&ps, 24, 9999).unwrap();
+        assert_eq!((s.idx, s.in_panel), (1, 47));
+        assert!(locate(&[], 24, 3).is_none());
+    }
+
+    #[test]
+    fn el_fundido_se_ve_en_la_cola_del_plano_anterior_con_el_mismo_tiempo_que_el_animatic() {
+        let ps = [panel("a", 2.0, ""), panel("b", 2.0, "Fundido")];
+        // fps 24: el fundido dura 12 cuadros y empieza en el cuadro 36 (el animatic adelanta la entrada del plano b).
+        assert_eq!(locate(&ps, 24, 35).unwrap().trans, None);
+        let s = locate(&ps, 24, 36).unwrap();
+        assert_eq!((s.idx, s.trans), (1, Some((0, Trans::Fade, 0.0))));
+        let s = locate(&ps, 24, 42).unwrap();
+        assert_eq!(s.trans, Some((0, Trans::Fade, 0.5)));
+        let s = locate(&ps, 24, 48).unwrap();
+        assert_eq!((s.idx, s.trans), (1, None));
+        // Coincide con la capa que construye el animatic: la barra de b empieza en 36.
+        assert_eq!(build(&ps, 24).layers[0].in_f, 36);
+    }
+
+    #[test]
+    fn el_fundido_a_negro_tiene_dos_mitades_y_el_corte_ninguna() {
+        let ps = [panel("a", 2.0, ""), panel("b", 2.0, "Fundido a negro")];
+        // h = 6 cuadros: el anterior se apaga en 42..47 y el nuevo se enciende en 48..53.
+        assert_eq!(locate(&ps, 24, 41).unwrap().trans, None);
+        let s = locate(&ps, 24, 42).unwrap();
+        assert_eq!((s.idx, s.trans), (1, Some((0, Trans::DipBlack, 0.0))));
+        let s = locate(&ps, 24, 48).unwrap();
+        assert_eq!((s.idx, s.trans), (1, Some((0, Trans::DipBlack, 0.5))));
+        assert_eq!(locate(&ps, 24, 54).unwrap().trans, None);
+        let cut = [panel("a", 2.0, ""), panel("b", 2.0, "Corte")];
+        assert_eq!(locate(&cut, 24, 47).unwrap().trans, None);
+        assert_eq!(locate(&cut, 24, 48).unwrap().idx, 1);
+    }
+}
