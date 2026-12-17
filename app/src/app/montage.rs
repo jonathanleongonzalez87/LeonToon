@@ -1234,22 +1234,8 @@ impl LeonApp {
                 }
             }
             Act::BarIn(li, f) => {
-                let len = self.project.length;
-                let fps = self.project.fps.max(1) as f32;
-                let l = &mut self.project.layers[li];
-                let new_in = f.min(l.out_frame(len));
-                match (l.kind, l.audio.as_mut()) {
-                    // Recortar el principio de un audio: la capa empieza más tarde pero sigue sonando lo mismo desde ese punto del archivo
-                    // (no se puede ir antes del principio del archivo).
-                    (LayerKind::Audio, Some(a)) => {
-                        let delta = (new_in as f32 - l.in_f as f32) / fps;
-                        let off = (a.offset + delta).max(0.0);
-                        let applied = ((off - a.offset) * fps).round() as i64;
-                        a.offset = off;
-                        l.in_f = (l.in_f as i64 + applied).max(0) as u32;
-                    }
-                    _ => l.in_f = new_in,
-                }
+                let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
+                self.project.layers[li].trim_in(f, len, fps);
             }
             Act::BarOut(li, f) => {
                 let len = self.project.length;
