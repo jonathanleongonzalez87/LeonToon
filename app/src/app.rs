@@ -47,6 +47,7 @@ mod view3d;
 mod viewrot;
 mod timebar;
 mod timeline;
+mod zoomfit;
 
 pub use safety::install_panic_hook;
 
@@ -411,6 +412,8 @@ pub struct LeonApp {
     xs_zoom: f32,
     /// Zoom del Xsheet en el eje de las capas (alto de las filas de capa, o ancho de las columnas); `xs_zoom` es el del tiempo.
     xs_lane: f32,
+    /// Ancho y alto visibles de la hoja en el cuadro anterior (para el zoom mínimo que deja ver todo el tiempo).
+    xs_view: (f32, f32),
     /// Zoom vertical (alto de los planos) de la línea de tiempo del storyboard.
     sbt_vz: f32,
     /// Audio: los archivos leídos, el dispositivo de salida y la mezcla (ver `audio.rs`).
@@ -845,6 +848,7 @@ impl LeonApp {
             tb_drag: 0,
             xs_zoom: XS_ZOOM_DEFAULT,
             xs_lane: XS_ZOOM_DEFAULT,
+            xs_view: (0.0, 0.0),
             sbt_vz: 1.0,
             audio: Default::default(),
             export: Default::default(),

@@ -10,6 +10,9 @@ use crate::model::Panel;
 /// Tamaño de las miniaturas de la cuadrícula (ancho en px): desde thumbnails diminutos hasta planos grandes con notas.
 const SB_ZOOM_MIN: f32 = 60.0;
 const SB_ZOOM_MAX: f32 = 800.0;
+/// Zoom horizontal de la tira (px por segundo): el mínimo de antes; ahora baja hasta que todo quepa (ver `sbt_min_pps`).
+const SBT_PPS_MIN: f32 = 20.0;
+const SBT_PPS_MAX: f32 = 400.0;
 const FIELDS: [&str; 5] = ["Acción", "Diálogo", "Cámara", "Transición", "Notas"];
 
 fn field_mut(p: &mut Panel, i: usize) -> &mut String {
@@ -497,6 +500,14 @@ impl LeonApp {
         (0..self.project.storyboard.len()).map(|i| self.panel_secs(i)).sum()
     }
 
+    /// El zoom horizontal más pequeño (px por segundo): el que deja ver la tira entera y el audio en el ancho visible.
+    fn sbt_min_pps(&self) -> f32 {
+        let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
+        let audio_end = self.project.layers.iter().filter(|l| l.kind == LayerKind::Audio).map(|l| (l.out_frame(len) + 1) as f32 / fps).fold(0.0f32, f32::max);
+        // 120 px es el margen fijo a la derecha de la tira.
+        super::zoomfit::fit_zoom(self.sbt_total().max(audio_end), self.sbt_prev.2 - 120.0, SBT_PPS_MIN, 1.0)
+    }
+
     /// Firma de lo que cambia el animatic (duraciones, transiciones, cámara, orden y composiciones de los planos).
     fn animatic_signature(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -720,7 +731,13 @@ impl LeonApp {
                 }
                 ui.separator();
                 muted(ui, "Zoom ↔");
-                ui.add(egui::Slider::new(&mut self.sbt_pps, 20.0..=400.0).show_value(false)).on_hover_text("Zoom horizontal: segundos por pantalla (Ctrl + rueda)");
+                let min_pps = self.sbt_min_pps();
+                self.sbt_pps = self.sbt_pps.clamp(min_pps, SBT_PPS_MAX);
+                ui.add(egui::Slider::new(&mut self.sbt_pps, min_pps..=SBT_PPS_MAX).logarithmic(true).show_value(false)).on_hover_text("Zoom horizontal: segundos por pantalla (Ctrl + rueda)");
+                if pill(ui, "Ajustar", false).on_hover_text("Aleja hasta ver toda la línea de tiempo").clicked() {
+                    self.sbt_pps = min_pps;
+                    self.sbt_prev.1 = 0.0;
+                }
                 muted(ui, "↕");
                 ui.add(egui::Slider::new(&mut self.sbt_vz, 0.5..=3.0).show_value(false)).on_hover_text("Zoom vertical: alto de los planos (Alt + rueda)");
                 muted(ui, format!("· {} planos · {:.1} s", n, self.sbt_total()));
@@ -878,7 +895,7 @@ impl LeonApp {
             if alt {
                 self.sbt_vz = (self.sbt_vz * (1.0 + dy * 0.002)).clamp(0.5, 3.0);
             } else {
-                self.sbt_pps = (self.sbt_pps * (1.0 + dy * 0.002)).clamp(20.0, 400.0);
+                self.sbt_pps = (self.sbt_pps * (1.0 + dy * 0.002)).clamp(self.sbt_min_pps(), SBT_PPS_MAX);
             }
             ui.input_mut(|i| {
                 i.smooth_scroll_delta = Vec2::ZERO;
@@ -887,7 +904,9 @@ impl LeonApp {
         }
         let pps = self.sbt_pps;
         let vz = self.sbt_vz;
-        let mut sa = egui::ScrollArea::both().id_salt("sb_timeline").auto_shrink([false, false]);
+        let sbt_key = ui.id().with("sbt_bars");
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(super::zoomfit::inner(area)));
+        let mut sa = egui::ScrollArea::both().id_salt("sb_timeline").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
         let (prev_pps, prev_off, prev_w) = self.sbt_prev;
         if prev_pps > 0.0 && (pps - prev_pps).abs() > 1e-4 {
             // El zoom cambió: la cabeza se queda donde estaba en pantalla (o, si no se veía, se centra).
@@ -895,7 +914,14 @@ impl LeonApp {
             let off = if screen >= 0.0 && screen <= prev_w { prev_off + head_t * (pps - prev_pps) } else { head_t * pps - prev_w * 0.5 };
             sa = sa.horizontal_scroll_offset(off.max(0.0));
         }
-        let sa_out = sa.show(ui, |ui| {
+        let (px_, py_) = super::zoomfit::pending(ui.ctx(), sbt_key);
+        if let Some(o) = px_ {
+            sa = sa.horizontal_scroll_offset(o);
+        }
+        if let Some(o) = py_ {
+            sa = sa.vertical_scroll_offset(o);
+        }
+        let sa_out = sa.show(&mut child, |ui| {
             let (ruler_h, cam_h, trans_h) = (20.0, 20.0, 24.0);
             let clip_h = ((ui.available_height() - ruler_h - cam_h - trans_h - 18.0).clamp(46.0, 120.0) * vz).clamp(30.0, 360.0);
             let audio_end = audio_rows.iter().map(|r| (r.1.start + r.1.len) * pps).fold(0.0f32, f32::max);
@@ -1125,6 +1151,11 @@ impl LeonApp {
             }
         });
         self.sbt_prev = (pps, sa_out.state.offset.x, sa_out.inner_rect.width());
+        ui.allocate_rect(area, Sense::hover());
+        let min_pps = self.sbt_min_pps();
+        if let Some(z) = super::zoomfit::bars(ui, area, sbt_key, sa_out.state.offset, sa_out.inner_rect.size(), sa_out.content_size, Some((self.sbt_pps, min_pps, SBT_PPS_MAX))) {
+            self.sbt_pps = z;
+        }
         if let Some(t) = set_t {
             if animatic {
                 self.playing = false;
