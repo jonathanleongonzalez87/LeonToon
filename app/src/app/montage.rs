@@ -369,6 +369,12 @@ impl LeonApp {
         self.say(format!("Capa cortada en el cuadro {}", at + 1));
     }
 
+    /// El ancho de cuadro más pequeño (px): el que deja ver todos los cuadros del proyecto en el ancho visible.
+    fn mt_min_cell(&self) -> f32 {
+        // La rejilla suma el ancho de la columna izquierda y 60 px de margen a la derecha.
+        super::zoomfit::fit_zoom(self.project.length as f32, self.mt.view_w - self.mt_left_w() - 60.0, CELL_MIN, 0.05)
+    }
+
     /// El editor «Línea de tiempo de montaje».
     pub(super) fn montage_area(&mut self, ui: &mut egui::Ui) {
         let hr = self.slot_head(ui);
@@ -394,8 +400,14 @@ impl LeonApp {
                 ui.spacing_mut().slider_width = 60.0;
                 ui.add(egui::Slider::new(&mut self.mt.row_h, ROW_H_MIN..=ROW_H_MAX).show_value(false)).on_hover_text("Zoom vertical (Alt + rueda)");
                 ui.label(RichText::new("↕").size(12.0).color(MU));
-                ui.add(egui::Slider::new(&mut self.mt.cell, CELL_MIN..=CELL_MAX).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
+                let min_cell = self.mt_min_cell();
+                self.mt.cell = self.mt.cell.clamp(min_cell, CELL_MAX);
+                ui.add(egui::Slider::new(&mut self.mt.cell, min_cell..=CELL_MAX).logarithmic(true).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
                 ui.label(RichText::new("↔").size(12.0).color(MU));
+                if pill(ui, "Ajustar", false).on_hover_text("Aleja hasta ver todos los cuadros").clicked() {
+                    self.mt.cell = min_cell;
+                    self.mt.off_x = 0.0;
+                }
             }
             // De derecha a izquierda: bucle, último, siguiente, reproducir, anterior y primero.
             ui.spacing_mut().item_spacing.x = 1.0;
@@ -431,7 +443,7 @@ impl LeonApp {
             if alt {
                 self.mt.row_h = (self.mt.row_h * (1.0 + dy * 0.002)).clamp(ROW_H_MIN, ROW_H_MAX);
             } else {
-                self.mt.cell = (self.mt.cell * (1.0 + dy * 0.002)).clamp(CELL_MIN, CELL_MAX);
+                self.mt.cell = (self.mt.cell * (1.0 + dy * 0.002)).clamp(self.mt_min_cell(), CELL_MAX);
             }
             ui.input_mut(|i| {
                 i.smooth_scroll_delta = Vec2::ZERO;

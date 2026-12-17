@@ -10,6 +10,9 @@ use crate::model::Panel;
 /// Tamaño de las miniaturas de la cuadrícula (ancho en px): desde thumbnails diminutos hasta planos grandes con notas.
 const SB_ZOOM_MIN: f32 = 60.0;
 const SB_ZOOM_MAX: f32 = 800.0;
+/// Zoom horizontal de la tira (px por segundo): el mínimo de antes; ahora baja hasta que todo quepa (ver `sbt_min_pps`).
+const SBT_PPS_MIN: f32 = 20.0;
+const SBT_PPS_MAX: f32 = 400.0;
 const FIELDS: [&str; 5] = ["Acción", "Diálogo", "Cámara", "Transición", "Notas"];
 
 fn field_mut(p: &mut Panel, i: usize) -> &mut String {
@@ -497,6 +500,14 @@ impl LeonApp {
         (0..self.project.storyboard.len()).map(|i| self.panel_secs(i)).sum()
     }
 
+    /// El zoom horizontal más pequeño (px por segundo): el que deja ver la tira entera y el audio en el ancho visible.
+    fn sbt_min_pps(&self) -> f32 {
+        let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
+        let audio_end = self.project.layers.iter().filter(|l| l.kind == LayerKind::Audio).map(|l| (l.out_frame(len) + 1) as f32 / fps).fold(0.0f32, f32::max);
+        // 120 px es el margen fijo a la derecha de la tira.
+        super::zoomfit::fit_zoom(self.sbt_total().max(audio_end), self.sbt_prev.2 - 120.0, SBT_PPS_MIN, 1.0)
+    }
+
     /// Firma de lo que cambia el animatic (duraciones, transiciones, cámara, orden y composiciones de los planos).
     fn animatic_signature(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -720,7 +731,13 @@ impl LeonApp {
                 }
                 ui.separator();
                 muted(ui, "Zoom ↔");
-                ui.add(egui::Slider::new(&mut self.sbt_pps, 20.0..=400.0).show_value(false)).on_hover_text("Zoom horizontal: segundos por pantalla (Ctrl + rueda)");
+                let min_pps = self.sbt_min_pps();
+                self.sbt_pps = self.sbt_pps.clamp(min_pps, SBT_PPS_MAX);
+                ui.add(egui::Slider::new(&mut self.sbt_pps, min_pps..=SBT_PPS_MAX).logarithmic(true).show_value(false)).on_hover_text("Zoom horizontal: segundos por pantalla (Ctrl + rueda)");
+                if pill(ui, "Ajustar", false).on_hover_text("Aleja hasta ver toda la línea de tiempo").clicked() {
+                    self.sbt_pps = min_pps;
+                    self.sbt_prev.1 = 0.0;
+                }
                 muted(ui, "↕");
                 ui.add(egui::Slider::new(&mut self.sbt_vz, 0.5..=3.0).show_value(false)).on_hover_text("Zoom vertical: alto de los planos (Alt + rueda)");
                 muted(ui, format!("· {} planos · {:.1} s", n, self.sbt_total()));
@@ -878,7 +895,7 @@ impl LeonApp {
             if alt {
                 self.sbt_vz = (self.sbt_vz * (1.0 + dy * 0.002)).clamp(0.5, 3.0);
             } else {
-                self.sbt_pps = (self.sbt_pps * (1.0 + dy * 0.002)).clamp(20.0, 400.0);
+                self.sbt_pps = (self.sbt_pps * (1.0 + dy * 0.002)).clamp(self.sbt_min_pps(), SBT_PPS_MAX);
             }
             ui.input_mut(|i| {
                 i.smooth_scroll_delta = Vec2::ZERO;

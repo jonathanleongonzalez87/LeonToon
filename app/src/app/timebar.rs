@@ -9,6 +9,9 @@ const RULER: f32 = 16.0;
 const BAND_Y: f32 = 20.0;
 const BAND_H: f32 = 18.0;
 const KEY_Y: f32 = 42.0;
+/// Zoom de la barra de cuadros (px por cuadro): el mínimo de antes; ahora baja hasta que todos los cuadros quepan.
+const TB_PPF_MIN: f32 = 2.0;
+const TB_PPF_MAX: f32 = 80.0;
 
 const DRAG_SCRUB: u8 = 1;
 const DRAG_ONION_B: u8 = 2;
@@ -54,12 +57,22 @@ impl LeonApp {
                 ui.add(egui::DragValue::new(&mut self.project.fps).range(1..=120).suffix(" fps"));
                 // Zoom de la hoja: horizontal (↔) y vertical (↕). Ctrl + rueda y Alt + rueda hacen lo mismo con el puntero encima.
                 ui.spacing_mut().slider_width = 64.0;
+                // El eje del tiempo (`xs_zoom`) baja hasta que todos los cuadros quepan a la vista.
+                let zmin = self.xs_min_zoom();
+                let (vmin, hmin) = if self.xs_horizontal { (XS_ZOOM_MIN, zmin) } else { (zmin, XS_ZOOM_MIN) };
                 let v = self.xs_axis_mut(false);
-                ui.add(egui::Slider::new(v, XS_ZOOM_MIN..=XS_ZOOM_MAX).show_value(false)).on_hover_text("Zoom vertical (Alt + rueda)");
+                *v = v.clamp(vmin, XS_ZOOM_MAX);
+                ui.add(egui::Slider::new(v, vmin..=XS_ZOOM_MAX).show_value(false)).on_hover_text("Zoom vertical (Alt + rueda)");
                 ui.label(RichText::new("↕").size(12.0).color(MU));
                 let h = self.xs_axis_mut(true);
-                ui.add(egui::Slider::new(h, XS_ZOOM_MIN..=XS_ZOOM_MAX).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
+                *h = h.clamp(hmin, XS_ZOOM_MAX);
+                ui.add(egui::Slider::new(h, hmin..=XS_ZOOM_MAX).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
                 ui.label(RichText::new("↔").size(12.0).color(MU));
+                if pill(ui, "Ajustar", false).on_hover_text("Aleja hasta ver todos los cuadros, en la barra y en la hoja").clicked() {
+                    self.tb_ppf = None;
+                    self.tb_start = 0.0;
+                    self.xs_zoom = zmin;
+                }
             }
             self.time_counter(ui, self.frame, n, 12.0);
             ui.spacing_mut().item_spacing.x = 1.0;
@@ -118,7 +131,9 @@ impl LeonApp {
         let n = self.project.length;
         let fps = self.project.fps.max(1);
         let w = rect.width();
-        let ppf = self.tb_ppf.unwrap_or((w / (n as f32 + 1.0)).clamp(3.0, 48.0)).clamp(2.0, 80.0);
+        // Mínimo dinámico: con todos los cuadros (y uno más de margen) en el ancho de la barra.
+        let min_ppf = super::zoomfit::fit_zoom(n as f32 + 1.0, w, TB_PPF_MIN, 0.05);
+        let ppf = self.tb_ppf.unwrap_or((w / (n as f32 + 1.0)).clamp(min_ppf.min(3.0), 48.0)).clamp(min_ppf, TB_PPF_MAX);
         let visible = w / ppf;
         if self.tb_ppf.is_none() {
             self.tb_start = 0.0;
@@ -237,7 +252,7 @@ impl LeonApp {
                     self.tb_start = (self.tb_start - dy / ppf).clamp(0.0, (n as f32 + 1.0 - visible).max(0.0));
                 } else if let Some(hp) = resp.hover_pos() {
                     let u = units(hp.x);
-                    let np = (ppf * (dy * 0.004).exp()).clamp(2.0, 80.0);
+                    let np = (ppf * (dy * 0.004).exp()).clamp(min_ppf, TB_PPF_MAX);
                     self.tb_ppf = Some(np);
                     self.tb_start = (u - (hp.x - rect.min.x) / np).max(0.0);
                 }

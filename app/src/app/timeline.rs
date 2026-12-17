@@ -37,6 +37,13 @@ impl LeonApp {
         COL_W * self.xs_lane / XS_ZOOM_DEFAULT
     }
 
+    /// El zoom del tiempo más pequeño de la hoja: el que deja ver todos los cuadros en el ancho (línea) o el alto (hoja) visibles.
+    pub(super) fn xs_min_zoom(&self) -> f32 {
+        let len = self.project.length as f32;
+        let (cell, fixed, view) = if self.xs_horizontal { (CELL_W_BASE, NAME_W + 40.0, self.xs_view.0) } else { (XS_ROW_BASE, HEAD_H + 20.0, self.xs_view.1) };
+        super::zoomfit::fit_zoom(len * cell / XS_ZOOM_DEFAULT, view - fixed, XS_ZOOM_MIN, 0.3)
+    }
+
     /// El zoom que mueve un eje de la pantalla: en la hoja en horizontal el tiempo va de lado y las capas, de arriba abajo; en la
     /// hoja en vertical, al revés.
     pub(super) fn xs_axis_mut(&mut self, horizontal: bool) -> &mut f32 {
@@ -56,7 +63,8 @@ impl LeonApp {
             self.wheel_acc += dy;
             while self.wheel_acc.abs() >= WHEEL_NOTCH {
                 let s = self.wheel_acc.signum();
-                *self.xs_axis_mut(!alt) = (*self.xs_axis_mut(!alt) + s).clamp(XS_ZOOM_MIN, XS_ZOOM_MAX);
+                let lo = if !alt == self.xs_horizontal { self.xs_min_zoom() } else { XS_ZOOM_MIN };
+                *self.xs_axis_mut(!alt) = (*self.xs_axis_mut(!alt) + s).clamp(lo, XS_ZOOM_MAX);
                 self.wheel_acc -= WHEEL_NOTCH * s;
             }
             ui.input_mut(|i| {
@@ -65,10 +73,11 @@ impl LeonApp {
             });
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(avail));
-        egui::ScrollArea::both()
+        let out = egui::ScrollArea::both()
             .id_salt(("xs", self.xs_horizontal))
             .auto_shrink([false, false])
             .show(&mut child, |ui| self.xsheet_grid(ui));
+        self.xs_view = (out.inner_rect.width(), out.inner_rect.height());
         ui.allocate_rect(avail, Sense::hover());
     }
 
