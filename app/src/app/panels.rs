@@ -877,13 +877,81 @@ impl LeonApp {
             self.project.layers[cl].shift_time(shift);
         }
     }
+    /// Dibuja en `rect` el plano del cuadro (`shot`) y, si hay una transición en curso, su resultado, con el número del plano y el
+    /// nombre de la transición encima. Usa los dibujos de los planos, igual que las miniaturas del storyboard.
+    fn paint_story_shot(&self, painter: &egui::Painter, rect: Rect, shot: &crate::animatic::Shot) {
+        use crate::animatic::Trans;
+        let (w, h) = (self.project.width as f32, self.project.height as f32);
+        let z = rect.width() / w;
+        let clip = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+        let draw = |i: usize, dx: f32, alpha: f32| {
+            let d = &self.project.storyboard[i].drawing;
+            let o = rect.min + Vec2::new(dx * z, 0.0);
+            let map = move |p: [f32; 2]| Pos2::new(o.x + p[0] * z, o.y + p[1] * z);
+            clip.rect_filled(Rect::from_min_size(o, Vec2::new(w, h) * z), 0.0, Color32::WHITE.gamma_multiply(alpha));
+            super::canvas::paint_raster(&clip, d, &map, alpha, 0);
+            super::canvas::paint_drawing(&clip, d, &map, z, None, alpha);
+        };
+        clip.rect_filled(rect, 0.0, Color32::BLACK);
+        let name = match shot.trans {
+            Some((from, kind, t)) => {
+                match kind {
+                    Trans::Fade => {
+                        draw(from, 0.0, 1.0);
+                        draw(shot.idx, 0.0, t);
+                    }
+                    Trans::Slide => {
+                        draw(from, 0.0, 1.0);
+                        draw(shot.idx, (1.0 - t) * w, 1.0);
+                    }
+                    Trans::Push => {
+                        draw(from, -t * w, 1.0);
+                        draw(shot.idx, (1.0 - t) * w, 1.0);
+                    }
+                    Trans::DipBlack => {
+                        if t < 0.5 {
+                            draw(from, 0.0, 1.0 - 2.0 * t);
+                        } else {
+                            draw(shot.idx, 0.0, 2.0 * t - 1.0);
+                        }
+                    }
+                    Trans::Cut => draw(shot.idx, 0.0, 1.0),
+                }
+                Some(format!("{} · plano {} → {}", crate::animatic::trans_name(kind), self.project.storyboard[from].label(from), self.project.storyboard[shot.idx].label(shot.idx)))
+            }
+            None => {
+                draw(shot.idx, 0.0, 1.0);
+                None
+            }
+        };
+        let p = &self.project.storyboard[shot.idx];
+        let fps = self.project.fps.max(1);
+        let secs = crate::animatic::panel_frames(p, fps) as f32 / fps as f32;
+        let mut lines = vec![format!("Plano {} · {:.1} s", p.label(shot.idx), secs).replace('.', ",")];
+        lines.extend(name);
+        let mut y = rect.min.y + 6.0;
+        for t in lines {
+            let g = painter.layout_no_wrap(t, FontId::proportional(12.0), Color32::WHITE);
+            let r = Rect::from_min_size(Pos2::new(rect.min.x + 6.0, y), g.size() + Vec2::new(10.0, 4.0));
+            painter.rect_filled(r, 3.0, Color32::from_black_alpha(170));
+            painter.galley(r.min + Vec2::new(5.0, 2.0), g, Color32::WHITE);
+            y = r.max.y + 3.0;
+        }
+    }
+
     pub(super) fn preview_panel(&mut self, ui: &mut egui::Ui) {
         let w = ui.available_width();
         let h = w * self.project.height as f32 / self.project.width as f32;
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
         let painter = ui.painter_at(rect);
         let z = w / self.project.width as f32;
-        self.paint_scene(&painter, rect.min, z, self.frame, false, false);
+        let fps = self.project.fps.max(1);
+        // En la sala Storyboard se ve el plano que está bajo la cabeza de la línea de tiempo, con su transición.
+        let shot = if self.room_kind() == RoomKind::Story { crate::animatic::locate(&self.project.storyboard, fps, self.head_frame()) } else { None };
+        match shot {
+            Some(shot) => self.paint_story_shot(&painter, rect, &shot),
+            None => self.paint_scene(&painter, rect.min, z, self.frame, false, false),
+        }
         painter.rect_stroke(rect, 0.0, stk(1.0, Color32::BLACK), EStrokeKind::Outside);
         if resp.on_hover_text("Clic: reproducir / pausar").clicked() {
             self.toggle_play();
