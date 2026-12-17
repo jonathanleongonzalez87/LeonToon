@@ -218,30 +218,15 @@ fn walk(p: &Project, layers: &[Layer], base: u32, comp_len: u32, depth: u8, out:
     if depth > 4 {
         return;
     }
-    let fps = p.fps.max(1) as f32;
     for l in layers {
         if !l.visible {
             continue;
         }
         match l.kind {
             LayerKind::Audio => {
-                let Some(a) = l.audio.as_ref() else { continue };
-                let Some(path) = a.resolve(p.base_dir.as_deref()) else { continue };
-                let (first, last) = (l.in_f, l.out_frame(comp_len));
-                if last < first {
-                    continue;
+                if let Some(it) = item_of(p, l, base, comp_len) {
+                    out.push(it);
                 }
-                out.push(Item {
-                    path,
-                    start: (base + first) as f32 / fps,
-                    len: (last - first + 1) as f32 / fps,
-                    offset: a.offset.max(0.0),
-                    params: a.params,
-                    tracks: l.tracks.clone(),
-                    base_frames: base,
-                    fps,
-                    solo: l.solo,
-                });
             }
             LayerKind::Precomp => {
                 if let Some(c) = l.precomp.and_then(|id| p.comp(id)) {
@@ -816,6 +801,41 @@ pub fn signature(items: &[Item], rate: u32) -> u64 {
     }
     h.finish()
 }
+
+/// El audio de una capa de audio (sin mirar si está visible ni si hay solos), con `base` cuadros de la composición que la contiene.
+pub fn item_of(p: &Project, l: &Layer, base: u32, comp_len: u32) -> Option<Item> {
+    let fps = p.fps.max(1) as f32;
+    let a = l.audio.as_ref()?;
+    let path = a.resolve(p.base_dir.as_deref())?;
+    let (first, last) = (l.in_f, l.out_frame(comp_len));
+    if last < first {
+        return None;
+    }
+    Some(Item {
+        path,
+        start: (base + first) as f32 / fps,
+        len: (last - first + 1) as f32 / fps,
+        offset: a.offset.max(0.0),
+        params: a.params,
+        tracks: l.tracks.clone(),
+        base_frames: base,
+        fps,
+        solo: l.solo,
+    })
+}
+
+/// Pega un cuadro a la arista más cercana (a no más de `tol` cuadros); si ninguna está cerca, lo deja como está.
+pub fn snap_frame(f: i64, edges: &[u32], tol: u32) -> i64 {
+    edges.iter().map(|e| *e as i64).filter(|e| (e - f).unsigned_abs() <= tol as u64).min_by_key(|e| (e - f).unsigned_abs()).unwrap_or(f)
+}
+
+/// Último cuadro hasta el que puede llegar una barra de audio que empieza en `in_f` y arranca en el segundo `offset` de un archivo
+/// de `file_secs` segundos (no se puede alargar más allá del final del archivo). Siempre al menos `in_f`.
+pub fn max_out_frame(in_f: u32, offset: f32, file_secs: f32, fps: f32) -> u32 {
+    let avail = ((file_secs - offset.max(0.0)) * fps.max(1.0)).floor().max(1.0) as u32;
+    in_f + avail - 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1256,5 +1276,22 @@ mod tests {
         }
         assert_eq!(m.needle_db(0), -21.0);
         assert!(!m.is_moving());
+    }
+
+    #[test]
+    fn el_ajuste_a_aristas_solo_actua_cerca() {
+        assert_eq!(snap_frame(98, &[0, 100, 200], 5), 100);
+        assert_eq!(snap_frame(150, &[0, 100, 200], 5), 150);
+        assert_eq!(snap_frame(103, &[100, 104], 5), 104);
+        assert_eq!(snap_frame(-2, &[0], 5), 0);
+    }
+
+    #[test]
+    fn el_alargue_no_pasa_del_final_del_archivo() {
+        // Archivo de 10 s a 24 fps, sin recorte: cuadros in..in+239.
+        assert_eq!(max_out_frame(48, 0.0, 10.0, 24.0), 48 + 239);
+        // Con 4 s recortados del principio quedan 6 s.
+        assert_eq!(max_out_frame(0, 4.0, 10.0, 24.0), 143);
+        assert_eq!(max_out_frame(10, 20.0, 10.0, 24.0), 10);
     }
 }

@@ -54,17 +54,18 @@ impl LeonApp {
         let fps = self.project.fps.max(1) as f32;
         let frames = ((secs * fps).ceil() as u32).max(1);
         let rel = self.project.base_dir.as_ref().and_then(|b| path.strip_prefix(b).ok()).map(|r| r.to_string_lossy().to_string());
+        let at = self.head_frame();
         self.checkpoint();
         self.lsel.clear();
         let mut l = Layer::new(name.clone());
         l.kind = LayerKind::Audio;
         l.audio = Some(AudioRef { path: path.to_string_lossy().to_string(), rel, name: name.clone(), ..Default::default() });
-        l.in_f = self.frame;
-        l.out_f = Some(self.frame + frames - 1);
+        l.in_f = at;
+        l.out_f = Some(at + frames - 1);
         self.project.layers.insert(0, l);
         self.cl = 0;
         self.sel = None;
-        self.project.length = self.project.length.max(self.frame + frames).min(100_000);
+        self.project.length = self.project.length.max(at + frames).min(100_000);
         self.say(format!("Audio «{name}» importado: {secs:.1} s. Su barra se mueve y se recorta en la línea de tiempo; la opacidad es el volumen y el ojo lo silencia"));
     }
 
