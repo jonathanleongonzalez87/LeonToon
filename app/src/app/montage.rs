@@ -369,6 +369,12 @@ impl LeonApp {
         self.say(format!("Capa cortada en el cuadro {}", at + 1));
     }
 
+    /// El ancho de cuadro más pequeño (px): el que deja ver todos los cuadros del proyecto en el ancho visible.
+    fn mt_min_cell(&self) -> f32 {
+        // La rejilla suma el ancho de la columna izquierda y 60 px de margen a la derecha.
+        super::zoomfit::fit_zoom(self.project.length as f32, self.mt.view_w - self.mt_left_w() - 60.0, CELL_MIN, 0.05)
+    }
+
     /// El editor «Línea de tiempo de montaje».
     pub(super) fn montage_area(&mut self, ui: &mut egui::Ui) {
         let hr = self.slot_head(ui);
@@ -394,8 +400,14 @@ impl LeonApp {
                 ui.spacing_mut().slider_width = 60.0;
                 ui.add(egui::Slider::new(&mut self.mt.row_h, ROW_H_MIN..=ROW_H_MAX).show_value(false)).on_hover_text("Zoom vertical (Alt + rueda)");
                 ui.label(RichText::new("↕").size(12.0).color(MU));
-                ui.add(egui::Slider::new(&mut self.mt.cell, CELL_MIN..=CELL_MAX).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
+                let min_cell = self.mt_min_cell();
+                self.mt.cell = self.mt.cell.clamp(min_cell, CELL_MAX);
+                ui.add(egui::Slider::new(&mut self.mt.cell, min_cell..=CELL_MAX).logarithmic(true).show_value(false)).on_hover_text("Zoom horizontal (Ctrl + rueda)");
                 ui.label(RichText::new("↔").size(12.0).color(MU));
+                if pill(ui, "Ajustar", false).on_hover_text("Aleja hasta ver todos los cuadros").clicked() {
+                    self.mt.cell = min_cell;
+                    self.mt.off_x = 0.0;
+                }
             }
             // De derecha a izquierda: bucle, último, siguiente, reproducir, anterior y primero.
             ui.spacing_mut().item_spacing.x = 1.0;
@@ -431,7 +443,7 @@ impl LeonApp {
             if alt {
                 self.mt.row_h = (self.mt.row_h * (1.0 + dy * 0.002)).clamp(ROW_H_MIN, ROW_H_MAX);
             } else {
-                self.mt.cell = (self.mt.cell * (1.0 + dy * 0.002)).clamp(CELL_MIN, CELL_MAX);
+                self.mt.cell = (self.mt.cell * (1.0 + dy * 0.002)).clamp(self.mt_min_cell(), CELL_MAX);
             }
             ui.input_mut(|i| {
                 i.smooth_scroll_delta = Vec2::ZERO;
@@ -439,9 +451,10 @@ impl LeonApp {
             });
         }
         let cell = self.mt.cell;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(avail));
+        let mt_key = ui.id().with("mt_bars");
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(super::zoomfit::inner(avail)));
         let mut acts: Vec<Act> = Vec::new();
-        let mut sa = egui::ScrollArea::both().id_salt("montage").auto_shrink([false, false]);
+        let mut sa = egui::ScrollArea::both().id_salt("montage").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
         if self.mt.prev_cell > 0.0 && (cell - self.mt.prev_cell).abs() > 1e-4 {
             // El zoom cambió: la cabeza se queda donde estaba en pantalla (o, si no se veía, se centra).
             let head = self.frame as f32 + 0.5;
@@ -449,11 +462,22 @@ impl LeonApp {
             let off = if screen >= left_w && screen <= self.mt.view_w { self.mt.off_x + head * (cell - self.mt.prev_cell) } else { left_w + head * cell - self.mt.view_w * 0.5 };
             sa = sa.horizontal_scroll_offset(off.max(0.0));
         }
+        let (px_, py_) = super::zoomfit::pending(ui.ctx(), mt_key);
+        if let Some(o) = px_ {
+            sa = sa.horizontal_scroll_offset(o);
+        }
+        if let Some(o) = py_ {
+            sa = sa.vertical_scroll_offset(o);
+        }
         let out = sa.show(&mut child, |ui| self.mt_grid(ui, &rows, left_w, cell, &mut acts));
         self.mt.prev_cell = cell;
         self.mt.off_x = out.state.offset.x;
         self.mt.view_w = out.inner_rect.width();
         ui.allocate_rect(avail, Sense::hover());
+        let min_cell = self.mt_min_cell();
+        if let Some(z) = super::zoomfit::bars(ui, avail, mt_key, out.state.offset, out.inner_rect.size(), out.content_size, Some((self.mt.cell, min_cell, CELL_MAX))) {
+            self.mt.cell = z;
+        }
         for a in acts {
             self.mt_apply(a);
         }

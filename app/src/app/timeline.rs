@@ -37,6 +37,13 @@ impl LeonApp {
         COL_W * self.xs_lane / XS_ZOOM_DEFAULT
     }
 
+    /// El zoom del tiempo más pequeño de la hoja: el que deja ver todos los cuadros en el ancho (línea) o el alto (hoja) visibles.
+    pub(super) fn xs_min_zoom(&self) -> f32 {
+        let len = self.project.length as f32;
+        let (cell, fixed, view) = if self.xs_horizontal { (CELL_W_BASE, NAME_W + 40.0, self.xs_view.0) } else { (XS_ROW_BASE, HEAD_H + 20.0, self.xs_view.1) };
+        super::zoomfit::fit_zoom(len * cell / XS_ZOOM_DEFAULT, view - fixed, XS_ZOOM_MIN, 0.3)
+    }
+
     /// El zoom que mueve un eje de la pantalla: en la hoja en horizontal el tiempo va de lado y las capas, de arriba abajo; en la
     /// hoja en vertical, al revés.
     pub(super) fn xs_axis_mut(&mut self, horizontal: bool) -> &mut f32 {
@@ -56,7 +63,8 @@ impl LeonApp {
             self.wheel_acc += dy;
             while self.wheel_acc.abs() >= WHEEL_NOTCH {
                 let s = self.wheel_acc.signum();
-                *self.xs_axis_mut(!alt) = (*self.xs_axis_mut(!alt) + s).clamp(XS_ZOOM_MIN, XS_ZOOM_MAX);
+                let lo = if !alt == self.xs_horizontal { self.xs_min_zoom() } else { XS_ZOOM_MIN };
+                *self.xs_axis_mut(!alt) = (*self.xs_axis_mut(!alt) + s).clamp(lo, XS_ZOOM_MAX);
                 self.wheel_acc -= WHEEL_NOTCH * s;
             }
             ui.input_mut(|i| {
@@ -64,12 +72,28 @@ impl LeonApp {
                 i.raw_scroll_delta = Vec2::ZERO;
             });
         }
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(avail));
-        egui::ScrollArea::both()
+        let key = ui.id().with(("xs_bars", self.xs_horizontal));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(super::zoomfit::inner(avail)));
+        let mut sa = egui::ScrollArea::both()
             .id_salt(("xs", self.xs_horizontal))
             .auto_shrink([false, false])
-            .show(&mut child, |ui| self.xsheet_grid(ui));
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+        let (px_, py_) = super::zoomfit::pending(ui.ctx(), key);
+        if let Some(o) = px_ {
+            sa = sa.horizontal_scroll_offset(o);
+        }
+        if let Some(o) = py_ {
+            sa = sa.vertical_scroll_offset(o);
+        }
+        let out = sa.show(&mut child, |ui| self.xsheet_grid(ui));
+        self.xs_view = (out.inner_rect.width(), out.inner_rect.height());
         ui.allocate_rect(avail, Sense::hover());
+        // El zoom del eje horizontal de la pantalla: el tiempo en la línea, las capas en la hoja.
+        let hmin = if self.xs_horizontal { self.xs_min_zoom() } else { XS_ZOOM_MIN };
+        let hz = *self.xs_axis_mut(true);
+        if let Some(z) = super::zoomfit::bars(ui, avail, key, out.state.offset, out.inner_rect.size(), out.content_size, Some((hz, hmin, XS_ZOOM_MAX))) {
+            *self.xs_axis_mut(true) = z;
+        }
     }
 
     /// Operaciones de celdas: 0 = ×2, 1 = invertir, 2 = ida y vuelta, 3 = vaciar.
