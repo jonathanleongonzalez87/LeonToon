@@ -3,14 +3,14 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.7.1**.
+actual es la **0.8.0**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
 Todas las imágenes salen del **proyecto de muestra** que trae el programa: una pelota que rebota (animación tradicional, a dos cuadros), un sol que va y viene (interpolación) y un paisaje con paralaje en bucle de cuatro segundos, con cielo, nubes, montañas, arbustos y carretera. Se abre desde la pantalla de inicio.
 
 **Contenido:** [Dibujo](#dibujo) · [Interfaz](#interfaz-por-editores) · [Montaje y motion graphics](#montaje-y-motion-graphics) ·
-[Stop Motion](#stop-motion) · [Storyboard y animatic](#storyboard-y-animatic) · [Exportar](#exportar) ·
+[Video](#video) · [Stop Motion](#stop-motion) · [Storyboard y animatic](#storyboard-y-animatic) · [Exportar](#exportar) ·
 [Descargar](#descargar) · [Compilar](#compilar) · [Estado y límites](#estado-y-límites)
 
 ## Dibujo
@@ -48,6 +48,17 @@ Al abrir el programa, la pantalla de inicio ofrece un archivo nuevo según el ti
 animación tradicional, cutout, motion graphics o stop motion), cada uno con su conjunto de salas.
 
 ![Pantalla de inicio y lista de tipos de animación](docs/img/09-pantalla-de-inicio.png)
+
+| Tipo de trabajo | Salas | Lo propio |
+|---|---|---|
+| Storyboard | Storyboard, Exportar | Vista previa arriba a la derecha y línea de tiempo del storyboard en las dos |
+| Animatic | Animatic, Exportar | Vista previa en la sala Animatic |
+| Animación tradicional | Layout, Dibujo, Limpieza, Animación, Timing, Color, Exportar | Dibujo sin línea de tiempo; Animación entra con pincel, papel cebolla y bucle |
+| Cutout | Layout, Rigging, Animación, Interpolación, Exportar | Vista previa en todas; Animación usa la línea de montaje |
+| Motion graphics | Layout, Interpolación, Composición 3D, Exportar | Línea de montaje y vista previa en todas; curvas a la vista en Interpolación |
+| Stop Motion | Stop Motion, Timing, Exportar | Tira de fotos abajo en Timing y Exportar |
+
+Los cuadros de diálogo llevan el encabezado y el botón principal en naranja, y las herramientas tienen un juego de iconos coherente.
 
 El selector de cada hueco agrupa los editores por familia, con su icono:
 
@@ -93,6 +104,16 @@ ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plan
 
 **Código de tiempo.** Todos los contadores y reglas de las líneas de tiempo muestran `HH:MM:SS:FF` por defecto; un clic en el contador alterna entre código de tiempo, fotogramas y segundos. La línea de tiempo de montaje trae el transporte completo (primero, anterior, reproducir, siguiente, último y bucle), y el zoom horizontal se centra en la cabeza de reproducción.
 
+## Video
+
+**Archivo → Importar video…** (o Mayús+A → *Video*) abre un MP4 o MOV y crea dos capas **enlazadas**: la del video y la de su sonido.
+Se mueven, recortan y cortan juntas, con un solo Deshacer, y «Separar video y audio» las suelta. La capa de video admite posición,
+escala, rotación y opacidad, y se exporta con el resto de la escena; no se dibuja dentro de ella.
+
+- Necesita [ffmpeg](https://ffmpeg.org/) aparte (`winget install Gyan.FFmpeg`). Se busca en el PATH, junto al programa y en la instalación de winget; si está en otra carpeta, el programa pide señalarlo.
+- Si los cuadros por segundo del video no son los del proyecto, pregunta: **conservar la duración** o usar el video **cuadro por cuadro** (el sonido se estira sin cambiar el tono).
+- El proyecto guarda la referencia al archivo, no el video. Los cuadros se preparan en una caché local (máximo 5 minutos por video y 5 GB en total); «Localizar video…» reconecta un archivo movido y «Vaciar caché de video…» libera espacio.
+
 ## Stop Motion
 
 Desde la pantalla de inicio se abre **«Ejemplo: Stop Motion con plastilina»**, una secuencia real de 91 fotos que viene dentro del programa (se copia a la carpeta de datos la primera vez). La sala de Stop Motion se parece a un programa de captura: el escenario con su *Live View* arriba, controles de reproducción,
@@ -136,7 +157,7 @@ Al crear el animatic se añaden dos tipos de capa de texto sobre los clips. La c
 
 ## Exportar
 
-PNG, GIF y MP4 (para MP4 hace falta [ffmpeg](https://ffmpeg.org/) aparte). Los proyectos se guardan como `.ltoon`.
+PNG, GIF y MP4 (para MP4 hace falta [ffmpeg](https://ffmpeg.org/) aparte). Los proyectos se guardan como `.ltoon`; uno que tenga capas de video no se abre con versiones anteriores a la 0.8.0.
 
 ## Descargar
 
@@ -165,7 +186,8 @@ LeonToon está en construcción. Entre lo que todavía falta o no se ha probado 
 - La inclinación del lápiz de la **tableta gráfica** no está disponible.
 - Los `.abr` exportados no se han abierto todavía en otro programa de ilustración.
 - La captura con **cámara real** en Stop Motion depende del dispositivo; las imágenes de este README usan una secuencia de fotos de referencia (`referencia/Sec_Ref_Stop_Motion`) en lugar de la cámara.
-- Pendientes: importar **video** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), rigging, luz y profundidad de campo en 3D. Las capas hijas y las colecciones aún no heredan la inclinación 3D, y el papel cebolla no se ve en capas inclinadas.
+- El video se probó con clips cortos MP4 y MOV; los videos HDR no se han probado.
+- Pendientes: herramienta Texto en el visor (las capas de Texto se editan en el panel N), [rigging con huesos y las siguientes fases de las salas](docs/planes/salas-por-tipo-de-trabajo.md), luz y profundidad de campo en 3D. Las capas hijas y las colecciones aún no heredan la inclinación 3D, y el papel cebolla no se ve en capas inclinadas.
 
 ## Documentación y desarrollo
 
