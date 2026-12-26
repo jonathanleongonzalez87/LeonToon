@@ -9,6 +9,7 @@ mod demo_animatic;
 mod pdf;
 mod demo_sm;
 mod demo_sm_fotos;
+mod media;
 mod brush;
 mod capture;
 mod model;

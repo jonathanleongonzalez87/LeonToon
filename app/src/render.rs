@@ -356,6 +356,10 @@ fn draw_layer_flat(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f
         draw_stopmotion(pm, p, layer, frame, t, scale, op, blend);
         return Some(());
     }
+    if layer.kind == LayerKind::Video {
+        draw_video(pm, p, layer, frame, t, scale, op, blend);
+        return Some(());
+    }
     // Capa de color sólido: un rectángulo del tamaño del lienzo que se mueve, gira y escala con la transformación de la capa
     // (sin transformar, llena todo el lienzo), con su opacidad y su modo de fusión.
     if layer.kind == LayerKind::Solid {
@@ -418,16 +422,38 @@ fn draw_stopmotion(pm: &mut Pixmap, p: &Project, layer: &Layer, frame: u32, t: &
         return;
     }
     let (fw, fh) = (p.width as f32, p.height as f32);
-    let fit = (fw / src.width as f32).min(fh / src.height as f32);
     // La foto se reduce a lo que se va a ver: no hace falta pasar 24 megapíxeles para un fotograma de 1280 px.
     let max_side = (fw.max(fh) * scale * t.s.abs()).ceil().clamp(16.0, 8192.0) as u32;
     let Some(photo) = p.sm.photo(&folder, src, max_side) else { return };
-    let k = photo.pixmap.width() as f32 / src.width as f32;
-    let (rw, rh) = (src.width as f32 * fit, src.height as f32 * fit);
+    draw_fitted(pm, p, &photo.pixmap, (src.width as f32, src.height as f32), t, scale, op, blend);
+}
+
+/// Dibuja el cuadro del video que toca, ajustado al lienzo igual que en el visor. Si falta en la caché, no dibuja nada (la
+/// exportación lo comprueba antes).
+#[allow(clippy::too_many_arguments)]
+fn draw_video(pm: &mut Pixmap, p: &Project, layer: &Layer, frame: u32, t: &XKey, scale: f32, op: f32, blend: BlendMode) {
+    let (Some(v), Some(n), Some(root)) = (&layer.video, layer.video_frame(frame, p.fps), crate::media::cache_root()) else { return };
+    if !crate::media::valid_key(&v.key) {
+        return;
+    }
+    let max_side = (p.width.max(p.height) as f32 * scale * t.s.abs()).ceil().clamp(16.0, 8192.0) as u32;
+    let Some(photo) = p.sm.photo_file(&v.key, &root.join(&v.key), &crate::media::frame_file(n), max_side) else { return };
+    let size = (photo.pixmap.width() as f32, photo.pixmap.height() as f32);
+    draw_fitted(pm, p, &photo.pixmap, size, t, scale, op, blend);
+}
+
+/// Una imagen ajustada al lienzo sin deformarse, con la transformación de la capa. `size` es su tamaño original (la imagen
+/// puede venir reducida).
+#[allow(clippy::too_many_arguments)]
+fn draw_fitted(pm: &mut Pixmap, p: &Project, img: &Pixmap, (sw, sh): (f32, f32), t: &XKey, scale: f32, op: f32, blend: BlendMode) {
+    let (fw, fh) = (p.width as f32, p.height as f32);
+    let fit = (fw / sw).min(fh / sh);
+    let k = img.width() as f32 / sw;
+    let (rw, rh) = (sw * fit, sh * fit);
     let fit_t = Transform::from_translate((fw - rw) / 2.0, (fh - rh) / 2.0).pre_scale(fit / k, fit / k);
     let full = layer_transform(t, fw, fh, scale).pre_concat(fit_t);
     let paint = PixmapPaint { opacity: op, quality: FilterQuality::Bicubic, blend_mode: blend, ..Default::default() };
-    pm.draw_pixmap(0, 0, photo.pixmap.as_ref(), &paint, full, None);
+    pm.draw_pixmap(0, 0, img.as_ref(), &paint, full, None);
 }
 
 pub fn render_frame(p: &Project, frame: u32, scale: f32) -> Option<Pixmap> {
@@ -576,7 +602,14 @@ pub fn export_gif_range(p: &Project, path: &Path, a: u32, b: u32, max_width: u32
     Ok(())
 }
 
-/// Busca ffmpeg: en el PATH, junto al programa, o en carpetas típicas de descargas.
+/// ffprobe, que viene junto a ffmpeg (o está en el PATH).
+pub fn find_ffprobe(ffmpeg: &Path) -> Option<std::path::PathBuf> {
+    let exe = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+    let beside = ffmpeg.parent().map(|d| d.join(exe)).filter(|c| c.is_file());
+    beside.or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(exe)).find(|c| c.is_file()))
+}
+
+/// Busca ffmpeg: en el PATH, junto al programa, donde lo deja winget o en carpetas típicas de descargas.
 pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if let Some(paths) = std::env::var_os("PATH") {
@@ -590,6 +623,15 @@ pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
     if let Ok(me) = std::env::current_exe() {
         if let Some(c) = me.parent().map(|d| d.join(exe)).filter(|c| c.is_file()) {
             return Some(c);
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let packages = std::path::PathBuf::from(local).join("Microsoft").join("WinGet").join("Packages");
+        let found = std::fs::read_dir(packages).ok().and_then(|rd| {
+            rd.flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().contains("ffmpeg")).find_map(|e| search_dir(&e.path(), exe, 2))
+        });
+        if found.is_some() {
+            return found;
         }
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;

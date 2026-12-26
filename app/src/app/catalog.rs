@@ -182,7 +182,7 @@ impl Tool {
             return Some("Esta capa no tiene punto de anclaje que mover: elige una capa con imagen.");
         }
         let paints = self.draws() || matches!(self, Tool::Fill);
-        if paints && matches!(kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null | LayerKind::Text | LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio | LayerKind::TimeCode) {
+        if paints && matches!(kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null | LayerKind::Text | LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio | LayerKind::Video | LayerKind::TimeCode) {
             return Some("Esta capa no contiene dibujos: elige una capa vectorial o de mapa de bits.");
         }
         if matches!(self, Tool::Vector | Tool::Pen) && kind == LayerKind::Bitmap {

@@ -105,7 +105,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn new(clip: Clip) -> Entry {
+    pub fn new(clip: Clip) -> Entry {
         let per = (clip.rate as f32 / PEAKS_PER_SEC).max(1.0) as usize;
         let ch = clip.channels.max(1) as usize;
         let peaks = clip.data.chunks(per * ch).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs())).min(1.0)).collect();
@@ -130,6 +130,11 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Guarda un audio ya leído en otro hilo.
+    pub fn insert(&mut self, p: PathBuf, e: Entry) {
+        self.map.insert(p, e);
+    }
+
     pub fn get(&self, p: &Path) -> Option<&Entry> {
         self.map.get(p)
     }

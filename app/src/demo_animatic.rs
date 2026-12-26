@@ -504,7 +504,7 @@ fn extract_sounds(dir: &std::path::Path) -> Option<std::collections::HashMap<&'s
 fn sound_layer(name: &str, path: &std::path::Path, in_f: u32, out_f: u32, offset: f32, params: crate::model::AudioParams, label: u8) -> Layer {
     let mut l = Layer::new(name);
     l.kind = LayerKind::Audio;
-    l.audio = Some(crate::model::AudioRef { path: path.to_string_lossy().to_string(), rel: None, name: name.into(), offset, params });
+    l.audio = Some(crate::model::AudioRef { path: path.to_string_lossy().to_string(), rel: None, name: name.into(), offset, params, video_key: None });
     l.in_f = in_f;
     l.out_f = Some(out_f);
     l.label = label;

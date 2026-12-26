@@ -677,6 +677,8 @@ pub enum LayerKind {
     Precomp,
     /// Audio: un archivo de sonido (ver `Layer::audio`). Su barra es el tramo que suena; la opacidad es el volumen y el ojo lo apaga.
     Audio,
+    /// Video importado (ver `Layer::video`): sus cuadros salen de la caché local; no se dibuja dentro de él.
+    Video,
     /// Time Code: imprime el tiempo exacto sobre la imagen (ver `Layer::tc`).
     TimeCode,
 }
@@ -839,6 +841,58 @@ pub struct AudioRef {
     /// Ganancia, paneo, ecualizador y efectos mientras no están animados.
     #[serde(default)]
     pub params: AudioParams,
+    /// Si es el sonido de un video: la huella de su caché, de donde sale el WAV (`path` y `rel` apuntan al video original).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_key: Option<String>,
+}
+
+/// El video de una capa de video (ni los cuadros ni el sonido se guardan en el proyecto: salen de la caché).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct VideoRef {
+    /// Ruta completa del video cuando se importó.
+    pub path: String,
+    /// Ruta relativa a la carpeta del proyecto, si el video está junto a él.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rel: Option<String>,
+    pub name: String,
+    /// Huella: el nombre de su carpeta en la caché.
+    pub key: String,
+    /// Cada cuadro del video es un cuadro del proyecto.
+    pub per_frame: bool,
+    /// Cuadros en caché por segundo de video.
+    pub rate: f32,
+    /// Fps del proyecto al importar (para volver a sacar la caché igual).
+    pub base_fps: u32,
+    /// Cuadros en caché.
+    pub frames: u32,
+    /// Cuadro en caché que se ve en la entrada de la capa (el recorte del principio).
+    pub start: u32,
+    /// ¿Traía sonido?
+    pub audio: bool,
+}
+
+impl VideoRef {
+    /// Cuántos cuadros de la caché avanza cada cuadro del proyecto.
+    fn step(&self, fps: u32) -> f64 {
+        if self.per_frame {
+            1.0
+        } else {
+            self.rate as f64 / fps.max(1) as f64
+        }
+    }
+
+    /// El cuadro en caché que se ve `d` cuadros del proyecto después de la entrada.
+    pub fn frame_after(&self, d: u32, fps: u32) -> u32 {
+        let n = self.start as u64 + (d as f64 * self.step(fps) + 1e-6).floor() as u64;
+        n.min(self.frames.saturating_sub(1) as u64) as u32
+    }
+
+    /// Cuántos cuadros del proyecto quedan de video desde `start`.
+    pub fn span(&self, fps: u32) -> u32 {
+        let left = self.frames.saturating_sub(self.start) as f64;
+        ((left / self.step(fps) - 1e-6).ceil() as u32).max(1)
+    }
 }
 
 fn is_zero_f32(v: &f32) -> bool {
@@ -846,8 +900,13 @@ fn is_zero_f32(v: &f32) -> bool {
 }
 
 impl AudioRef {
-    /// La ruta del archivo en este equipo: la completa si existe, o la relativa a la carpeta del proyecto.
+    /// La ruta del archivo en este equipo: la completa si existe, o la relativa a la carpeta del proyecto. El sonido de un video
+    /// sale solo de la caché (puede estar estirado: el original no sirve en su lugar).
     pub fn resolve(&self, base: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+        if let Some(key) = &self.video_key {
+            let wav = crate::media::audio_path(&crate::media::cache_root()?, key);
+            return (crate::media::valid_key(key) && wav.is_file()).then_some(wav);
+        }
         let abs = std::path::PathBuf::from(&self.path);
         if abs.is_file() {
             return Some(abs);
@@ -858,7 +917,7 @@ impl AudioRef {
 }
 
 impl LayerKind {
-    pub const ALL: [LayerKind; 12] = [
+    pub const ALL: [LayerKind; 13] = [
         LayerKind::Vector,
         LayerKind::Bitmap,
         LayerKind::Solid,
@@ -870,6 +929,7 @@ impl LayerKind {
         LayerKind::Collection,
         LayerKind::Precomp,
         LayerKind::Audio,
+        LayerKind::Video,
         LayerKind::TimeCode,
     ];
     pub fn label(self) -> &'static str {
@@ -885,6 +945,7 @@ impl LayerKind {
             LayerKind::Collection => "Colección",
             LayerKind::Precomp => "Precomposición",
             LayerKind::Audio => "Audio",
+            LayerKind::Video => "Video",
             LayerKind::TimeCode => "Time Code",
         }
     }
@@ -902,6 +963,7 @@ impl LayerKind {
             LayerKind::Collection => "G",
             LayerKind::Precomp => "P",
             LayerKind::Audio => "A",
+            LayerKind::Video => "Vi",
             LayerKind::TimeCode => "TC",
         }
     }
@@ -918,6 +980,7 @@ impl LayerKind {
             LayerKind::Collection => [0xa8, 0xcf, 0x8f, 255],
             LayerKind::Precomp => [0xf0, 0xb0, 0x80, 255],
             LayerKind::Audio => [0x6f, 0xc3, 0xd8, 255],
+            LayerKind::Video => [0x6f, 0x9a, 0xe8, 255],
             LayerKind::TimeCode => [0xfd, 0x67, 0x24, 255],
         }
     }
@@ -989,6 +1052,9 @@ pub struct Layer {
     /// El archivo de sonido (solo en capas de audio).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioRef>,
+    /// El video (solo en capas de video).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoRef>,
     /// Propiedades del Time Code (solo en capas Time Code).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tc: Option<TimeCodeParams>,
@@ -1064,6 +1130,7 @@ impl Layer {
             tracks: Tracks::default(),
             legacy_xform: BTreeMap::new(),
             audio: None,
+            video: None,
             tc: None,
             text: None,
             stopmotion: None,
@@ -1202,6 +1269,16 @@ impl Layer {
     /// y no se puede ir antes del principio del archivo.
     pub fn trim_in(&mut self, new_in: u32, len: u32, fps: f32) {
         let new_in = new_in.min(self.out_frame(len));
+        // Un video muestra desde más adelante (o desde antes, sin pasar de su primer cuadro). `fps` son los del proyecto.
+        if let Some(v) = self.video.as_mut() {
+            let step = v.step(fps.round() as u32);
+            let delta = new_in as i64 - self.in_f as i64;
+            let start = (v.start as f64 + delta as f64 * step + 1e-6).floor().clamp(0.0, v.frames.saturating_sub(1) as f64);
+            let applied = ((start - v.start as f64) / step).round() as i64;
+            v.start = start as u32;
+            self.in_f = (self.in_f as i64 + applied).max(0) as u32;
+            return;
+        }
         match (self.kind, self.audio.as_mut()) {
             (LayerKind::Audio, Some(a)) => {
                 let delta = (new_in as f32 - self.in_f as f32) / fps.max(1.0);
@@ -1211,6 +1288,42 @@ impl Layer {
                 self.in_f = (self.in_f as i64 + applied).max(0) as u32;
             }
             _ => self.in_f = new_in,
+        }
+    }
+
+    /// El cuadro en caché que se ve en el cuadro `f` del proyecto (solo capas de video).
+    pub fn video_frame(&self, f: u32, fps: u32) -> Option<u32> {
+        self.video.as_ref().map(|v| v.frame_after(f.saturating_sub(self.in_f), fps))
+    }
+
+    /// La salida de una capa de video nunca pasa del último cuadro del video. Se llama después de cambiar la barra.
+    pub fn clamp_video_out(&mut self, fps: u32) {
+        if let Some(v) = &self.video {
+            let max = self.in_f.saturating_add(v.span(fps) - 1);
+            self.out_f = Some(self.out_f.map_or(max, |o| o.min(max)).max(self.in_f));
+        }
+    }
+
+    /// Descarta referencias de video imposibles (un archivo dañado o ajeno).
+    fn sanitize_media(&mut self, fps: u32) {
+        let ok = |v: &VideoRef| crate::media::valid_key(&v.key) && v.rate.is_finite() && (1.0..=120.0).contains(&v.rate) && v.frames <= crate::media::MAX_FRAMES && v.start < v.frames;
+        if self.video.as_ref().map_or(false, |v| !ok(v)) {
+            self.video = None;
+        }
+        if self.audio.as_ref().and_then(|a| a.video_key.as_deref()).map_or(false, |k| !crate::media::valid_key(k)) {
+            self.audio = None;
+        }
+        self.clamp_video_out(fps);
+    }
+
+    /// Pone al día las rutas relativas del video cuando el proyecto se guarda en `dir`.
+    pub fn refresh_video_paths(&mut self, dir: Option<&std::path::Path>) {
+        let rel = |path: &str| dir.and_then(|d| std::path::Path::new(path).strip_prefix(d).ok()).map(|r| r.to_string_lossy().to_string());
+        if let Some(v) = self.video.as_mut() {
+            v.rel = rel(&v.path);
+        }
+        if let Some(a) = self.audio.as_mut().filter(|a| a.video_key.is_some()) {
+            a.rel = rel(&a.path);
         }
     }
 
@@ -2136,9 +2249,39 @@ impl Project {
         if let Some(a) = second.audio.as_mut() {
             a.offset += (at - in_f) as f32 / fps;
         }
+        if let Some(v) = second.video.as_mut() {
+            v.start = v.frame_after(at - in_f, self.fps.max(1));
+        }
         self.layers[li].out_f = Some(at - 1);
         self.layers.insert(li, second);
         Some(li)
+    }
+
+    /// Pone un video importado como capa de video en `li` y, si tiene sonido, su capa de audio justo debajo, las dos desde el
+    /// cuadro `at` y con la misma duración. El proyecto se alarga si hace falta. Devuelve el sitio de la capa de video.
+    pub fn insert_video(&mut self, li: usize, at: u32, video: VideoRef) -> usize {
+        let li = li.min(self.layers.len());
+        let mut l = Layer::new(video.name.clone());
+        l.kind = LayerKind::Video;
+        l.in_f = at;
+        let span = video.span(self.fps);
+        let out = at.saturating_add(span - 1);
+        l.out_f = Some(out);
+        let sound = video.audio.then(|| {
+            let mut a = Layer::new(format!("{} (audio)", video.name));
+            a.kind = LayerKind::Audio;
+            a.audio = Some(AudioRef { path: video.path.clone(), rel: video.rel.clone(), name: video.name.clone(), video_key: Some(video.key.clone()), ..Default::default() });
+            a.in_f = at;
+            a.out_f = Some(out);
+            a
+        });
+        l.video = Some(video);
+        self.layers.insert(li, l);
+        if let Some(a) = sound {
+            self.layers.insert(li + 1, a);
+        }
+        self.length = self.length.max(out.saturating_add(1)).min(100_000);
+        li
     }
 
     pub fn duplicate_panel(&mut self, i: usize) -> Option<usize> {
@@ -2250,7 +2393,7 @@ impl Project {
         let open = self.stack.last().map_or(false, |lv| self.comp(lv.comp_id).map_or(false, |c| c.name == crate::animatic::NAME));
         if open {
             let audio: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::Audio).cloned().collect();
-            let mut tcs: Vec<Layer> = self.layers.iter().filter(|l| l.kind == LayerKind::TimeCode || (l.kind == LayerKind::Text && l.text.as_ref().map_or(true, |t| t.panel.is_none()))).cloned().collect();
+            let mut tcs: Vec<Layer> = self.layers.iter().filter(|l| matches!(l.kind, LayerKind::TimeCode | LayerKind::Video) || (l.kind == LayerKind::Text && l.text.as_ref().map_or(true, |t| t.panel.is_none()))).cloned().collect();
             let subs = self.merge_subtitles(&self.layers);
             tcs.extend(subs);
             self.layers = tcs;
@@ -2282,7 +2425,7 @@ impl Project {
             let c = self.comps.iter_mut().find(|c| c.id == id)?;
             // Los audios que se pusieron en el animatic se conservan al rehacer los clips.
             let audio: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::Audio).cloned().collect();
-            let mut tcs: Vec<Layer> = c.layers.iter().filter(|l| l.kind == LayerKind::TimeCode || (l.kind == LayerKind::Text && l.text.as_ref().map_or(true, |t| t.panel.is_none()))).cloned().collect();
+            let mut tcs: Vec<Layer> = c.layers.iter().filter(|l| matches!(l.kind, LayerKind::TimeCode | LayerKind::Video) || (l.kind == LayerKind::Text && l.text.as_ref().map_or(true, |t| t.panel.is_none()))).cloned().collect();
             tcs.extend(subs);
             c.layers = tcs;
             c.layers.extend(built.layers);
@@ -2496,6 +2639,7 @@ impl Project {
         for l in &mut self.layers {
             l.migrate_legacy();
             l.tracks.sanitize();
+            l.sanitize_media(self.fps);
         }
         self.fix_links();
         self.normalize_groups();
@@ -2507,6 +2651,7 @@ impl Project {
                 l.keys.retain(|k, _| *k < 1_000_000);
                 l.migrate_legacy();
                 l.tracks.sanitize();
+                l.sanitize_media(self.fps);
             }
             std::mem::swap(&mut self.layers, &mut self.comps[ci].layers);
             self.fix_links();
@@ -3570,5 +3715,137 @@ mod animatic_sync_tests {
         assert_eq!((a.in_f, a.out_f), (80, Some(129)));
         assert_eq!((b.out_f.unwrap() - b.in_f + 1) + (a.out_f.unwrap() - a.in_f + 1), total);
         assert!((a.audio.as_ref().unwrap().offset - 2.5).abs() < 1e-4);
+    }
+
+    const HUELLA: &str = "0123456789abcdef0123456789abcdef";
+
+    fn video(per_frame: bool, rate: f32, frames: u32) -> VideoRef {
+        VideoRef { path: "C:/no/existe/toma.mp4".into(), name: "toma".into(), key: HUELLA.into(), per_frame, rate, base_fps: 24, frames, audio: true, ..Default::default() }
+    }
+
+    fn video_project(v: VideoRef) -> Project {
+        let mut p = Project::blank(640, 360, 24, 10);
+        p.insert_video(0, 5, v);
+        p
+    }
+
+    #[test]
+    fn importing_adds_a_video_layer_and_its_sound_with_the_same_length() {
+        let p = video_project(video(false, 24.0, 48));
+        let (v, a) = (&p.layers[0], &p.layers[1]);
+        assert_eq!((v.kind, a.kind), (LayerKind::Video, LayerKind::Audio));
+        assert_eq!((v.name.as_str(), a.name.as_str()), ("toma", "toma (audio)"));
+        assert_eq!((v.in_f, v.out_f, a.in_f, a.out_f), (5, Some(52), 5, Some(52)));
+        assert_eq!(p.length, 53, "el proyecto se alarga");
+        assert_eq!(a.audio.as_ref().unwrap().video_key.as_deref(), Some(HUELLA));
+        let silent = video_project(VideoRef { audio: false, ..video(false, 24.0, 48) });
+        assert!(silent.layers.iter().all(|l| l.kind != LayerKind::Audio));
+    }
+
+    #[test]
+    fn the_cached_frame_follows_the_mode_and_the_frame_rates() {
+        // Cuadro por cuadro (30 en 24 y 24 en 30): uno a uno, sin importar los fps.
+        for (rate, fps) in [(30.0, 24), (24.0, 30), (29.97, 24)] {
+            let v = video(true, rate, 60);
+            assert_eq!((v.frame_after(0, fps), v.frame_after(37, fps), v.span(fps)), (0, 37, 60), "{rate} en {fps}");
+        }
+        // Conservar duración: la caché ya va a los fps del proyecto.
+        let v = video(false, 24.0, 48);
+        assert_eq!((v.frame_after(17, 24), v.span(24)), (17, 48));
+        // Si después cambian los fps del proyecto, la imagen sigue en tiempo.
+        assert_eq!((v.frame_after(12, 12), v.span(12)), (24, 24));
+        assert_eq!((v.frame_after(48, 48), v.span(48)), (24, 96));
+        assert_eq!(v.frame_after(500, 24), 47, "nunca pasa del último");
+    }
+
+    #[test]
+    fn trimming_a_video_shows_it_from_later_and_never_before_its_first_frame() {
+        let mut p = video_project(video(false, 24.0, 48));
+        let (len, l) = (p.length, &mut p.layers[0]);
+        l.trim_in(29, len, 24.0);
+        l.clamp_video_out(24);
+        assert_eq!((l.in_f, l.out_f, l.video_frame(29, 24)), (29, Some(52), Some(24)), "recortar 24 cuadros: empieza en el 25 del video");
+        l.trim_in(0, len, 24.0);
+        assert_eq!((l.in_f, l.video.as_ref().unwrap().start), (5, 0), "no hay nada antes del primer cuadro");
+        // Con los fps cambiados (la caché va al doble de lento) el recorte avanza en cuadros enteros de la caché, sin atascarse.
+        let mut slow = video_project(video(false, 12.0, 24)).layers.remove(0);
+        for f in 6..=9 {
+            slow.trim_in(f, 100, 24.0);
+        }
+        assert_eq!((slow.in_f, slow.video.as_ref().unwrap().start), (9, 2));
+    }
+
+    #[test]
+    fn the_out_point_never_goes_past_the_last_frame_of_the_video() {
+        let mut l = video_project(video(false, 24.0, 48)).layers.remove(0);
+        for out in [None, Some(900)] {
+            l.out_f = out;
+            l.clamp_video_out(24);
+            assert_eq!(l.out_f, Some(52));
+        }
+        l.out_f = Some(20);
+        l.clamp_video_out(24);
+        assert_eq!(l.out_f, Some(20), "acortar sí se puede");
+    }
+
+    #[test]
+    fn splitting_a_video_shows_the_same_as_before() {
+        let mut p = video_project(video(true, 30.0, 60));
+        let whole = p.layers[0].clone();
+        assert_eq!(p.split_layer(0, 25), Some(0));
+        let (second, first) = (&p.layers[0], &p.layers[1]);
+        assert_eq!((first.out_f, second.in_f, second.out_f), (Some(24), 25, whole.out_f));
+        for f in whole.in_f..=whole.out_f.unwrap() {
+            let l = if first.active_at(f) { first } else { second };
+            assert_eq!(l.video_frame(f, 24), whole.video_frame(f, 24), "cuadro {f}");
+        }
+    }
+
+    #[test]
+    fn dangerous_video_references_are_dropped() {
+        for bad in ["..", "../../0123456789abcdef0123456789", "0123456789abcdef0123456789abcde/", ""] {
+            let mut p = video_project(video(false, 24.0, 48));
+            p.layers[0].video.as_mut().unwrap().key = bad.into();
+            p.layers[1].audio.as_mut().unwrap().video_key = Some(bad.into());
+            p.sanitize();
+            assert!(p.layers[0].video.is_none() && p.layers[1].audio.is_none(), "{bad}");
+        }
+        let good = video(false, 24.0, 48);
+        for v in [VideoRef { rate: 0.0, ..good.clone() }, VideoRef { rate: f32::NAN, ..good.clone() }, VideoRef { frames: 9001, ..good.clone() }, VideoRef { start: 48, ..good.clone() }] {
+            let mut p = video_project(good.clone());
+            p.layers[0].video = Some(v);
+            p.sanitize();
+            assert!(p.layers[0].video.is_none());
+        }
+    }
+
+    #[test]
+    fn video_is_saved_and_projects_without_it_gain_no_new_fields() {
+        let p = video_project(video(false, 24.0, 48));
+        let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back.layers[0].video, p.layers[0].video);
+        assert_eq!(back.layers[1].audio, p.layers[1].audio);
+        let mut old = Project::demo();
+        let mut sound = Layer::new("voz");
+        sound.kind = LayerKind::Audio;
+        sound.audio = Some(AudioRef { name: "voz".into(), ..Default::default() });
+        old.layers.push(sound);
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("\"video"), "{text}");
+    }
+
+    #[test]
+    fn rebuilding_the_animatic_keeps_the_video_layers() {
+        let mut p = Project::demo();
+        p.storyboard.push(Panel { title: "Plano".into(), dur: 1.0, ..Default::default() });
+        let built = p.build_animatic();
+        let i = p.set_animatic(built).unwrap();
+        let id = p.layers[i].precomp.unwrap();
+        let mut over = Layer::new("toma");
+        over.kind = LayerKind::Video;
+        over.video = Some(video(false, 24.0, 48));
+        p.comps.iter_mut().find(|c| c.id == id).unwrap().layers.insert(0, over);
+        assert!(p.refresh_animatic());
+        assert!(p.comp(id).unwrap().layers.iter().any(|l| l.kind == LayerKind::Video));
     }
 }
