@@ -253,20 +253,13 @@ impl LeonApp {
             self.request(ctx, Pending::OpenPath(r));
         } else {
             match action {
-                Some(1) => {
-                    self.project = Project::demo();
-                    self.project.room_set = "trad".into();
-                    self.project.rooms = tabs_for_set("trad");
-                    self.path = None;
-                    self.after_load();
-                    self.say("Ejemplo abierto: una pelota que bota. Pulsa Espacio para reproducir.");
-                }
+                Some(1) => self.pick_example(ctx, Example::Ball),
                 Some(2) => {
                     self.stage = Stage::Work;
                     self.request(ctx, Pending::Open);
                 }
-                Some(5) => self.open_stopmotion_demo(),
-                Some(6) => self.open_animatic_demo(),
+                Some(5) => self.pick_example(ctx, Example::StopMotion),
+                Some(6) => self.pick_example(ctx, Example::Animatic),
                 Some(3) => {
                     self.stage = Stage::Work;
                     self.show_help = true;
@@ -281,6 +274,28 @@ impl LeonApp {
                     }
                 }
             }
+        }
+    }
+
+    /// Abrir un ejemplo desde la pantalla de inicio.
+    pub(super) fn pick_example(&mut self, ctx: &egui::Context, ex: Example) {
+        // Primero se sale de la pantalla de inicio: si hay cambios, la confirmación queda a la vista.
+        self.stage = Stage::Work;
+        self.request(ctx, Pending::Example(ex));
+    }
+
+    pub(super) fn open_example(&mut self, ex: Example) {
+        match ex {
+            Example::Ball => {
+                self.project = Project::demo();
+                self.project.room_set = "trad".into();
+                self.project.rooms = tabs_for_set("trad");
+                self.path = None;
+                self.after_load();
+                self.say("Ejemplo abierto: una pelota que bota. Pulsa Espacio para reproducir.");
+            }
+            Example::StopMotion => self.open_stopmotion_demo(),
+            Example::Animatic => self.open_animatic_demo(),
         }
     }
 

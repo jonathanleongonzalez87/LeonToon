@@ -80,8 +80,7 @@ impl LeonApp {
                     }
                     if pill(ui, "No guardar", false).clicked() {
                         close = true;
-                        self.dirty = false;
-                        self.perform(ctx, p.clone());
+                        self.discard_and_continue(ctx, p.clone());
                     }
                     if pill(ui, "Cancelar", false).clicked() {
                         close = true;
@@ -91,6 +90,12 @@ impl LeonApp {
         if close {
             self.pending = None;
         }
+    }
+
+    /// «No guardar»: seguir con lo pedido sin escribir los cambios.
+    /// El proyecto sigue marcado como cambiado hasta que la acción lo reemplace (si se cancela el selector, no se limpia).
+    pub(super) fn discard_and_continue(&mut self, ctx: &egui::Context, a: Pending) {
+        self.perform(ctx, a);
     }
 
     fn new_dialog(&mut self, ctx: &egui::Context) {

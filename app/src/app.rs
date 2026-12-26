@@ -1,6 +1,7 @@
 //! Interfaz de LeonToon: estado de la aplicación, salas y ciclo principal.
 
 mod catalog;
+mod copies;
 mod canvas;
 mod dialogs;
 mod dialogui;
@@ -32,6 +33,8 @@ mod strokeui;
 mod penui;
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod loss_tests;
 mod papers;
 mod panelsize;
 mod context;
@@ -176,12 +179,21 @@ enum Gesture {
     NodeDrag { idx: usize, part: u8 },
 }
 
+#[derive(Clone, Copy)]
+enum Example {
+    Ball,
+    StopMotion,
+    Animatic,
+}
+
 #[derive(Clone)]
 enum Pending {
     New,
     Open,
     OpenPath(PathBuf),
+    Example(Example),
     Recover,
+    OpenBackup(PathBuf),
     Quit,
 }
 
@@ -948,6 +960,9 @@ impl LeonApp {
         };
         app.set_room_idx(room_idx);
         app.status = "LeonToon listo · funciona sin conexión. Pulsa F1 para ver la guía rápida.".into();
+        if let Some(n) = app.safety.notice.take() {
+            app.say(n);
+        }
         app.adopt_project_brush();
         // Para capturas: LEONTOON_PRESET="Categoría/Nombre" aplica ese pincel guardado; LEONTOON_USERPRESETS=1
         // añade dos pinceles propios al proyecto (sin tocar la biblioteca del usuario).
@@ -1089,6 +1104,8 @@ impl LeonApp {
     }
 
     fn push_undo(&mut self, p: Project) {
+        // Un cambio del proyecto: Ctrl+Z vuelve a deshacer el proyecto, no la secuencia.
+        self.sm_ui.last_was_seq = false;
         self.undo.push(p);
         if self.undo.len() > 150 {
             self.undo.remove(0);
@@ -1098,8 +1115,6 @@ impl LeonApp {
     }
 
     fn checkpoint(&mut self) {
-        // Un cambio del proyecto: Ctrl+Z vuelve a deshacer el proyecto, no la secuencia.
-        self.sm_ui.last_was_seq = false;
         let p = self.project.clone();
         self.push_undo(p);
         self.meta_skip = true;
@@ -1245,10 +1260,6 @@ impl LeonApp {
 
     // ---------- Archivos ----------
 
-    fn autosave_path() -> Option<PathBuf> {
-        Some(safety::data_dir()?.join("autosave.ltoon"))
-    }
-
     fn save(&mut self) -> bool {
         match self.path.clone() {
             Some(p) => self.save_to(&p),
@@ -1311,9 +1322,23 @@ impl LeonApp {
             }
             Err(e) => {
                 self.say(format!("No se pudo abrir el archivo: {e}"));
+                if safety::read_project(&p.with_extension("ltoon.bak")).is_ok() {
+                    self.safety.damaged = Some(p.to_path_buf());
+                }
                 false
             }
         }
+    }
+
+    /// Abre una copia de seguridad como proyecto sin guardar y sin archivo propio: así nada la pisa al guardar.
+    fn load_copy(&mut self, copy: &Path, base_dir: Option<PathBuf>) -> Result<(), String> {
+        let mut proj = safety::read_project(copy)?;
+        proj.base_dir = base_dir;
+        self.project = proj;
+        self.path = None;
+        self.after_load();
+        self.dirty = true;
+        Ok(())
     }
 
     fn after_load(&mut self) {
@@ -1358,6 +1383,7 @@ impl LeonApp {
     fn perform(&mut self, ctx: &egui::Context, a: Pending) {
         match a {
             Pending::New => self.show_new = true,
+            Pending::Example(ex) => self.open_example(ex),
             Pending::Open => {
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title("Abrir proyecto")
@@ -1370,15 +1396,19 @@ impl LeonApp {
             Pending::OpenPath(p) => {
                 self.load_from(&p);
             }
-            Pending::Recover => match Self::autosave_path() {
-                Some(p) if p.exists() => {
-                    if self.load_from(&p) {
-                        self.path = None;
-                        self.dirty = true;
+            Pending::Recover => match self.safety.recovery_source() {
+                Some(p) => match self.load_copy(&p, None) {
+                    Ok(()) => {
+                        self.safety.crashed = None;
                         self.say("Copia automática recuperada. Guárdala con «Guardar como…».");
                     }
-                }
-                _ => self.say("No hay ninguna copia automática."),
+                    Err(e) => self.say(format!("No se pudo abrir la copia automática: {e}")),
+                },
+                None => self.say("No hay ninguna copia automática."),
+            },
+            Pending::OpenBackup(p) => match self.load_copy(&p.with_extension("ltoon.bak"), p.parent().map(|d| d.to_path_buf())) {
+                Ok(()) => self.say("Versión anterior abierta. Guárdala con «Guardar como…»."),
+                Err(e) => self.say(format!("No se pudo abrir la versión anterior: {e}")),
             },
             Pending::Quit => {
                 self.allow_close = true;
@@ -1488,7 +1518,8 @@ impl LeonApp {
         self.handle_shortcuts(ctx);
         self.advance_playback(ctx);
         self.shell(ctx);
-        if self.stage == start::Stage::Home {
+        // La pantalla de inicio taparía las preguntas de recuperar un trabajo.
+        if self.stage == start::Stage::Home && !self.safety.offer_recovery && self.safety.damaged.is_none() {
             self.home(ctx);
         }
         self.dialogs(ctx);

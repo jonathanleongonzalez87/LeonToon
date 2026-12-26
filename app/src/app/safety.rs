@@ -2,7 +2,7 @@
 //! detección de cierres inesperados, guardado de emergencia y registro de errores.
 
 use super::shell::pill;
-use super::dialogui;
+use super::{copies, dialogui};
 use super::*;
 use std::io::Write as _;
 use std::sync::Mutex;
@@ -15,26 +15,38 @@ pub(super) const AUTOSAVE_SECS: f64 = 30.0;
 static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn data_dir() -> Option<PathBuf> {
+    // En las pruebas, una carpeta temporal por hilo: nunca la carpeta real de la persona.
+    #[cfg(test)]
+    return Some(std::env::temp_dir().join(format!("leontoon_datos_prueba_{}_{:?}", std::process::id(), std::thread::current().id())));
+    #[cfg(not(test))]
+    real_data_dir()
+}
+
+#[cfg(not(test))]
+fn real_data_dir() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
     Some(base.join("LeonToon"))
 }
 
-fn lock_path() -> Option<PathBuf> {
-    data_dir().map(|d| d.join("sesion.lock"))
-}
-
 fn log_path() -> Option<PathBuf> {
     data_dir().map(|d| d.join("errores.log"))
 }
 
-fn stamp() -> String {
-    let secs = std::time::SystemTime::now()
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0);
-    // Fecha y hora UTC sencillas, sin dependencias.
+        .unwrap_or(0)
+}
+
+fn stamp() -> String {
+    stamp_of(now_secs())
+}
+
+/// Fecha y hora UTC sencillas, sin dependencias.
+pub(super) fn stamp_of(secs: u64) -> String {
     let (days, rem) = (secs / 86_400, secs % 86_400);
     let (h, m, s) = (rem / 3600, rem % 3600 / 60, rem % 60);
     let z = days as i64 + 719_468;
@@ -113,7 +125,13 @@ pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), Strin
         return Err("el archivo escrito no se pudo comprobar (¿disco lleno?)".into());
     }
     if backup && path.exists() {
-        let _ = std::fs::copy(path, path.with_extension("ltoon.bak"));
+        if std::fs::read(path).is_ok_and(|b| serde_json::from_slice::<serde::de::IgnoredAny>(&b).is_ok()) {
+            let _ = std::fs::copy(path, path.with_extension("ltoon.bak"));
+        } else {
+            // Un archivo dañado no reemplaza a la versión anterior buena: se aparta, y si no se puede, no se guarda encima.
+            std::fs::copy(path, path.with_extension(format!("ltoon.danado_{}", stamp())))
+                .map_err(|e| format!("el archivo que ya existe está dañado y no se pudo apartar ({e}); guarda con otro nombre"))?;
+        }
     }
     if std::fs::rename(&tmp, path).is_err() {
         // Algunas carpetas sincronizadas (OneDrive…) bloquean un momento el archivo: copiar en su lugar.
@@ -135,33 +153,52 @@ pub(super) struct Safety {
     job: Option<JoinHandle<Result<(), String>>>,
     /// Había una copia automática de una sesión que no se cerró bien.
     pub offer_recovery: bool,
+    /// Esa copia; se sigue ofreciendo en Archivo > Recuperar aunque se deje para más tarde.
+    pub crashed: Option<PathBuf>,
+    /// Proyecto que no se pudo leer y tiene una versión anterior que sí.
+    pub damaged: Option<PathBuf>,
+    /// Aviso de arranque sobre las copias.
+    pub notice: Option<String>,
     /// Texto del último fallo interno, para la ventana de aviso.
     pub crash: Option<String>,
     pub crash_saved: Option<PathBuf>,
     last_rescue: f64,
-    owns_lock: bool,
+    dir: Option<PathBuf>,
+    /// La copia y el bloqueo de esta ventana.
+    session: Option<copies::Session>,
 }
 
 impl Safety {
     pub fn start(active: bool) -> Self {
-        let mut s = Safety { job: None, offer_recovery: false, crash: None, crash_saved: None, last_rescue: -1e9, owns_lock: false };
+        let mut s = Safety { job: None, offer_recovery: false, crashed: None, damaged: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
         let active = active || std::env::var_os("LEONTOON_PRUEBA_FALLO").is_some();
         if !active {
             return s;
         }
-        if let (Some(lock), Some(auto)) = (lock_path(), LeonApp::autosave_path()) {
-            let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-            if let (Some(l), Some(a)) = (mtime(&lock), mtime(&auto)) {
-                // La copia se hizo durante una sesión que no llegó a cerrarse bien.
-                s.offer_recovery = a >= l;
-                log_line("La sesión anterior no se cerró correctamente");
+        if let Some(dir) = data_dir() {
+            s.crashed = copies::collect(&dir);
+            s.offer_recovery = s.crashed.is_some();
+            if copies::trim(&dir, now_secs(), s.crashed.as_deref(), false).stopped {
+                s.notice = Some(format!("Hay muchas copias antiguas en {}: no se ha borrado ninguna.", dir.join("copias").display()));
             }
-            if let Some(dir) = lock.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            s.owns_lock = std::fs::write(&lock, std::process::id().to_string()).is_ok();
+            s.session = copies::Session::open(&dir);
+            s.dir = Some(dir);
         }
         s
+    }
+
+    /// Dónde escribe esta ventana su copia automática.
+    pub fn autosave_path(&self) -> Option<PathBuf> {
+        self.session.as_ref().map(|s| s.autosave.clone())
+    }
+
+    /// Lo que abre «Recuperar»: la de la sesión que se cayó; si no, la de esta ventana o la última guardada.
+    pub fn recovery_source(&self) -> Option<PathBuf> {
+        self.crashed
+            .clone()
+            .filter(|p| p.exists())
+            .or_else(|| self.autosave_path().filter(|p| p.exists()))
+            .or_else(|| copies::latest(self.dir.as_deref()?))
     }
 
     pub fn busy(&self) -> bool {
@@ -185,11 +222,8 @@ impl Safety {
         if let Some(j) = self.job.take() {
             let _ = j.join();
         }
-        if self.owns_lock {
-            if let Some(l) = lock_path() {
-                let _ = std::fs::remove_file(l);
-            }
-            self.owns_lock = false;
+        if let Some(s) = self.session.take() {
+            s.close();
         }
     }
 }
@@ -213,7 +247,7 @@ impl LeonApp {
         }
         if self.dirty && self.gesture.is_none() && !self.safety.busy() && self.now - self.last_autosave > AUTOSAVE_SECS {
             self.last_autosave = self.now;
-            if let Some(p) = Self::autosave_path() {
+            if let Some(p) = self.safety.autosave_path() {
                 // Clonar es barato: los dibujos se comparten.
                 self.safety.spawn(self.project.clone(), p);
             }
@@ -272,7 +306,7 @@ impl LeonApp {
                         }
                     });
                     ui.label(
-                        RichText::new("Puedes recuperarla más tarde en Archivo > Recuperar copia automática.")
+                        RichText::new("Puedes recuperarla más tarde en Archivo > Recuperar copia automática.\nLas copias anteriores quedan con su fecha en la carpeta «copias» de LeonToon.")
                             .size(11.5)
                             .color(Color32::from_gray(160)),
                     );
@@ -281,6 +315,29 @@ impl LeonApp {
                 self.safety.offer_recovery = false;
                 if c {
                     self.perform(ctx, Pending::Recover);
+                }
+            }
+        }
+        if let Some(path) = self.safety.damaged.clone() {
+            let mut choice = None;
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            dialogui::window(ctx, "No se pudo abrir el proyecto", None, |w| w, |ui| {
+                    ui.label(format!("«{name}» está dañado o no se puede leer."));
+                    ui.label("Hay una copia de la versión anterior. Se abre sin tocar el archivo dañado.");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if pill(ui, "Abrir la versión anterior", true).clicked() {
+                            choice = Some(true);
+                        }
+                        if pill(ui, "Cancelar", false).clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.safety.damaged = None;
+                if c {
+                    self.request(ctx, Pending::OpenBackup(path));
                 }
             }
         }
