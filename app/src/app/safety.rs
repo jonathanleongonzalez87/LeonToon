@@ -95,6 +95,24 @@ pub fn install_panic_hook() {
     }));
 }
 
+/// Huella de un contenido del proyecto.
+type Print = [u8; 32];
+
+/// Huella de lo que se guardaría, sin codificar los mapas de bits: de ellos basta la versión, que cambia con cada edición.
+fn fingerprint(p: &Project) -> Option<Print> {
+    use sha2::Digest;
+    let root;
+    let p = if p.in_comp() {
+        root = p.root_clone();
+        &root
+    } else {
+        p
+    };
+    let mut hash = std::io::BufWriter::new(sha2::Sha256::new());
+    crate::raster::by_version(|| serde_json::to_writer(&mut hash, p)).ok()?;
+    Some(hash.into_inner().ok()?.finalize().into())
+}
+
 /// Escribe el proyecto de forma segura: archivo temporal, comprobación, copia de la
 /// versión anterior (.bak) y sustitución final. Si algo falla, el archivo anterior queda intacto.
 pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), String> {
@@ -149,8 +167,10 @@ pub fn read_project(path: &Path) -> Result<Project, String> {
 }
 
 pub(super) struct Safety {
-    /// Copia automática que se está escribiendo en segundo plano.
-    job: Option<JoinHandle<Result<(), String>>>,
+    /// Copia automática que se está escribiendo en segundo plano; al terminar dice la huella de lo que hay en el disco.
+    job: Option<JoinHandle<Result<Option<Print>, String>>>,
+    /// Huella de la última copia escrita: si el proyecto sigue igual, no se vuelve a escribir.
+    copied: Option<Print>,
     /// Había una copia automática de una sesión que no se cerró bien.
     pub offer_recovery: bool,
     /// Esa copia; se sigue ofreciendo en Archivo > Recuperar aunque se deje para más tarde.
@@ -170,7 +190,7 @@ pub(super) struct Safety {
 
 impl Safety {
     pub fn start(active: bool) -> Self {
-        let mut s = Safety { job: None, offer_recovery: false, crashed: None, damaged: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
+        let mut s = Safety { job: None, copied: None, offer_recovery: false, crashed: None, damaged: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
         let active = active || std::env::var_os("LEONTOON_PRUEBA_FALLO").is_some();
         if !active {
             return s;
@@ -209,13 +229,21 @@ impl Safety {
     pub fn poll(&mut self) -> Option<Result<(), String>> {
         if self.job.as_ref().map_or(false, |j| j.is_finished()) {
             let j = self.job.take()?;
-            return Some(j.join().unwrap_or_else(|_| Err("fallo interno al escribir".into())));
+            let done = j.join().unwrap_or_else(|_| Err("fallo interno al escribir".into()));
+            return Some(done.map(|print| self.copied = print));
         }
         None
     }
 
     pub fn spawn(&mut self, project: Project, path: PathBuf) {
-        self.job = Some(std::thread::spawn(move || write_project(&project, &path, false)));
+        let copied = self.copied;
+        self.job = Some(std::thread::spawn(move || {
+            let print = fingerprint(&project);
+            if print.is_some() && print == copied && path.exists() {
+                return Ok(print);
+            }
+            write_project(&project, &path, false).map(|()| print)
+        }));
     }
 
     pub fn finish(&mut self) {

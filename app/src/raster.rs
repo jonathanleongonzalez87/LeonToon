@@ -129,6 +129,23 @@ impl Raster {
 
 // ---------- Guardado: PNG en base64 ----------
 
+thread_local! {
+    static BY_VERSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Mientras corre `f`, en este hilo los mapas de bits se serializan como su número de versión en vez de como PNG: sirve
+/// para saber si un proyecto cambió sin pagar la codificación. Lo que sale así no es un archivo de proyecto.
+pub(crate) fn by_version<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BY_VERSION.set(self.0);
+        }
+    }
+    let _restore = Restore(BY_VERSION.replace(true));
+    f()
+}
+
 #[derive(Serialize, Deserialize)]
 struct RasterFile {
     w: u32,
@@ -138,6 +155,9 @@ struct RasterFile {
 
 impl Serialize for Raster {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if BY_VERSION.get() {
+            return s.serialize_u64(self.ver);
+        }
         let size = IntSize::from_wh(self.w, self.h).ok_or_else(|| serde::ser::Error::custom("tamaño de mapa de bits no válido"))?;
         let pm = Pixmap::from_vec(self.data.clone(), size).ok_or_else(|| serde::ser::Error::custom("datos de mapa de bits incorrectos"))?;
         let png = pm.encode_png().map_err(|e| serde::ser::Error::custom(e.to_string()))?;
