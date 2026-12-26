@@ -30,3 +30,20 @@ Decisiones tomadas con la persona el 2026-12-25. Todavía no hay código.
 5. **Rigging más completo.**
 
 Antes de cada fase: revisar qué de lo pedido ya existe en el programa.
+
+## Estado de la fase 1 (2026-12-25)
+
+Hecho: salas de cada tipo, vista previa encima de Capas (hueco `monitor`), línea de tiempo según (tipo, sala), curvas en Interpolación de Motion graphics y, al entrar en Animación tradicional, pincel, papel cebolla y reproducción en bucle. Lo que un proyecto ya tenía guardado (pestañas y editores elegidos) se respeta.
+
+### Qué ya existe y qué falta (para las fases siguientes)
+
+| Sala | Ya existe | Falta |
+|---|---|---|
+| Animación | Hoja de exposición al lado, pincel, suavizado y color ajustables, papel cebolla, bucle, vista previa | Entrar con lápiz azul o rojo y suavizado bajo sin pisar el color y el suavizado de las otras salas; tira de miniaturas abajo |
+| Limpieza | Lápiz y pluma vectoriales, edición de nodos, paleta «Limpieza» | Boceto atenuado, teñido y bloqueado con capa de línea nueva; panel de línea propio |
+| Color | Cubo, paletas con nombre, vista previa | Colores como materiales asignables; cierre de huecos; capa de color aparte automática; paletas grandes |
+| Dibujo | Sin línea de tiempo, capas con fusión y opacidad | Biblioteca de pinceles a la derecha; selector de color grande con recientes |
+| Timing | Claves, curvas de posición, interpolación por clave | Trayectorias, marcas de espaciado, curvas de entrada y salida, mover la capa por la trayectoria |
+| Rigging | Sustitución de dibujo, claves por capa | Jerarquía de piezas y puntos de giro a la vista (hoy, punto de anclaje y vínculo entre capas) |
+
+Deuda: en 960×620 la sala Animación tradicional deja el visor muy angosto (hoja de exposición y barra lateral; ya pasaba antes).
