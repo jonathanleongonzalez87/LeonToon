@@ -47,3 +47,11 @@ Hecho: salas de cada tipo, vista previa encima de Capas (hueco `monitor`), líne
 | Rigging | Sustitución de dibujo, claves por capa | Jerarquía de piezas y puntos de giro a la vista (hoy, punto de anclaje y vínculo entre capas) |
 
 Deuda: en 960×620 la sala Animación tradicional deja el visor muy angosto (hoja de exposición y barra lateral; ya pasaba antes).
+
+## Fase 5: sala de rigging para Cutout (decisiones del 2026-12-25)
+
+Sala nueva de huesos, controladores y jerarquías; probablemente necesita paneles nuevos.
+
+- **Deformación:** primero piezas rígidas (cada pieza es un dibujo que gira con su hueso); deformar el dibujo, en una fase posterior.
+- **Controladores:** cinemática inversa; controles con forma sobre el personaje (no se exportan); selector de dibujos por miniaturas (ojos, bocas, manos) animable; límites de giro.
+- **Líneas de tiempo:** montaje (huesos y claves) y convencional (cambios de dibujo), una a la vez con un interruptor.
