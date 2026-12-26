@@ -136,12 +136,12 @@ pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), Strin
         f.write_all(&json).map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
     }
-    // Comprobar que lo escrito se puede volver a leer.
-    let back = std::fs::read(&tmp).map_err(|e| e.to_string())?;
-    if back != json || serde_json::from_slice::<Project>(&back).is_err() {
+    // Comprobar que lo escrito es lo que se quería y que se puede volver a leer.
+    if !same_bytes(&tmp, &json).map_err(|e| e.to_string())? || !opens(&json) {
         let _ = std::fs::remove_file(&tmp);
         return Err("el archivo escrito no se pudo comprobar (¿disco lleno?)".into());
     }
+    drop(json);
     if backup && path.exists() {
         if std::fs::read(path).is_ok_and(|b| serde_json::from_slice::<serde::de::IgnoredAny>(&b).is_ok()) {
             let _ = std::fs::copy(path, path.with_extension("ltoon.bak"));
@@ -157,6 +157,29 @@ pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), Strin
         let _ = std::fs::remove_file(&tmp);
     }
     Ok(())
+}
+
+/// ¿Tiene el archivo exactamente estos bytes? Se lee por partes.
+fn same_bytes(path: &Path, expected: &[u8]) -> std::io::Result<bool> {
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(path)?;
+    if f.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut buf = vec![0; 1 << 20];
+    for part in expected.chunks(buf.len()) {
+        f.read_exact(&mut buf[..part.len()])?;
+        if buf[..part.len()] != *part {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// ¿Se podrá abrir este contenido? Se lee el proyecto entero; de los mapas de bits se comprueba la integridad del PNG sin
+/// descomprimirlo.
+fn opens(json: &[u8]) -> bool {
+    crate::raster::checking(|| serde_json::from_slice::<Project>(json)).is_ok()
 }
 
 pub fn read_project(path: &Path) -> Result<Project, String> {
@@ -433,6 +456,31 @@ mod tests {
         std::fs::write(dir.join("roto.ltoon"), b"{ esto no es un proyecto").unwrap();
         assert!(read_project(&dir.join("roto.ltoon")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_check_after_saving_rejects_a_damaged_bitmap() {
+        let mut p = Project::blank(64, 36, 24, 4);
+        let mut r = crate::raster::Raster::new(64, 36);
+        r.edit(|pm| pm.fill(tiny_skia::Color::from_rgba8(10, 120, 200, 255)));
+        p.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
+        let good = serde_json::to_string(&p).unwrap();
+        assert!(opens(good.as_bytes()));
+        let start = good.find(r#""png":""#).unwrap() + 7;
+        let png = crate::raster::base64_decode(&good[start..start + good[start..].find('"').unwrap()]).unwrap();
+        let with = |bytes: &[u8]| good.replace(&crate::raster::base64_encode(&png), &crate::raster::base64_encode(bytes));
+        assert!(!opens(&good.as_bytes()[..good.len() / 2]), "cortado");
+        assert!(!opens(with(&png[..png.len() - 7]).as_bytes()), "PNG sin final");
+        for at in [1, 20, png.len() / 2, png.len() - 2] {
+            let mut bad = png.clone();
+            bad[at] ^= 0x40;
+            assert!(!opens(with(&bad).as_bytes()), "un bit cambiado en la posición {at}");
+        }
+        assert!(!opens(good.replace(r#""w":64,"h":36,"png""#, r#""w":65,"h":36,"png""#).as_bytes()), "otro tamaño");
+        assert!(!opens(good.replace(r#""fps":24"#, r#""fps":null"#).as_bytes()), "el resto del proyecto también se lee");
+        // Comprobar no deja el modo puesto: abrir trae los píxeles.
+        let back: Project = serde_json::from_str(&good).unwrap();
+        assert_eq!(back.layers[0].keys[&0].raster.as_ref().unwrap().data().len(), 64 * 36 * 4);
     }
 
     #[test]

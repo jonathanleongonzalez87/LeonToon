@@ -184,19 +184,31 @@ impl Raster {
 
 thread_local! {
     static BY_VERSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CHECKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Activa un modo de este hilo mientras corre `f` (se restablece aunque `f` falle).
+fn with_flag<T>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> T) -> T {
+    struct Restore(&'static std::thread::LocalKey<std::cell::Cell<bool>>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    let _restore = Restore(flag, flag.replace(true));
+    f()
 }
 
 /// Mientras corre `f`, en este hilo los mapas de bits se serializan como su número de versión en vez de como PNG: sirve
 /// para saber si un proyecto cambió sin pagar la codificación. Lo que sale así no es un archivo de proyecto.
 pub(crate) fn by_version<T>(f: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            BY_VERSION.set(self.0);
-        }
-    }
-    let _restore = Restore(BY_VERSION.replace(true));
-    f()
+    with_flag(&BY_VERSION, f)
+}
+
+/// Mientras corre `f`, en este hilo leer un mapa de bits comprueba que su PNG esté entero sin descomprimirlo, y devuelve
+/// uno vacío de 1x1: sirve para validar un proyecto recién escrito sin volver a tener todos sus píxeles en memoria.
+pub(crate) fn checking<T>(f: impl FnOnce() -> T) -> T {
+    with_flag(&CHECKING, f)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -229,6 +241,12 @@ impl<'de> Deserialize<'de> for Raster {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let f = RasterFile::deserialize(d)?;
         let bytes = base64_decode(&f.png).ok_or_else(|| serde::de::Error::custom("mapa de bits dañado (base64)"))?;
+        if CHECKING.get() {
+            if !png_is_whole(&bytes, f.w, f.h) {
+                return Err(serde::de::Error::custom("mapa de bits dañado (PNG)"));
+            }
+            return Ok(Raster::new(1, 1));
+        }
         let pm = Pixmap::decode_png(&bytes).map_err(|e| serde::de::Error::custom(format!("mapa de bits dañado (PNG): {e}")))?;
         if pm.width() > MAX_SIDE || pm.height() > MAX_SIDE {
             return Err(serde::de::Error::custom("mapa de bits demasiado grande"));
