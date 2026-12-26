@@ -1,11 +1,6 @@
 # video-capas — Capas de video con su audio
 
-**BLOQUEO (parcial: solo el audio en modo «cuadro por cuadro», paso 6 de V1; lo demás puede empezar).** Si se elige «cuadro por cuadro» y los fps difieren, la imagen cambia de duración (30 → 24 fps: dura un 25 % más). ¿Qué se hace con el audio?
-- A (recomendado): estirarlo o encogerlo para que siga a la imagen, sin cambiar el tono (filtro `atempo` de ffmpeg).
-- B: dejarlo a su velocidad original (se desincroniza).
-- C: importar el video sin audio en ese modo.
-
-El diseño de abajo asume A.
+**Decisión (usuario, 2026-12-25):** en «cuadro por cuadro» con fps distintos, el audio se estira o encoge para seguir a la imagen sin cambiar el tono (`atempo` de ffmpeg, argumentos en array).
 
 ## Objetivo
 Al importar un video MP4 o MOV, aparece una capa de video que se puede mover, recortar, cortar, posicionar, escalar y hacer transparente, y otra capa de audio con su sonido. Se ve, se oye y sale en las exportaciones. No se dibuja dentro del video.
@@ -13,7 +8,7 @@ Al importar un video MP4 o MOV, aparece una capa de video que se puede mover, re
 ## Fases
 | Fase | Qué entrega | Depende de |
 |---|---|---|
-| **V1 (primera)** | Importar, las dos capas (todavía independientes), ver, reproducir, editar, guardar y exportar | decisión de arriba |
+| **V1 (primera)** | Importar, las dos capas (todavía independientes), ver, reproducir, editar, guardar y exportar | — |
 | **V2** | Capas enlazadas y «Separar»; «Localizar video…»; tamaño y vaciado de la caché | V1 |
 
 Cada fase es un ciclo. El pedido queda completo con V2: no publicar el release con solo V1.
@@ -155,6 +150,16 @@ Elegir archivo (mp4, mov, m4v) → comprobar ffmpeg → `probe` en un hilo → p
 ## Fuera de alcance
 Dibujar o rotoscopiar dentro del video; velocidad, bucle e invertir; WebM, MKV u otros formatos; empaquetar ffmpeg; video en la vista 3D y en las viñetas del storyboard; arrastrar y soltar el archivo; miniaturas dentro de la barra; README y release (tarea aparte, después).
 
+## Notas de V1 (cambios sobre el diseño)
+- `VideoRef.base_fps`: fps del proyecto al importar. La huella de «cuadro por cuadro» lo incluye (el WAV estirado depende de él) y permite rehacer la caché aunque después cambien los fps.
+- La carpeta a medio extraer es `<key>.<proceso>-<n>.parcial`: dos ejecuciones no comparten ni se pisan carpeta.
+- Una caché incompleta se mueve a `video\_papelera` y se vuelve a sacar.
+- Al rehacer el animatic, las capas de video quedan por encima de los clips (no con los audios, al fondo).
+- El sonido de un video sale solo de la caché: sin el WAV no se usa el original.
+
 ## Deuda para los próximos ciclos
-(se completa al cerrar)
+- En la línea de tiempo horizontal y en «Entrada» del panel, recortar una capa de **audio** la desplaza en vez de recortarla (comportamiento anterior): con el video recortado ahí, su audio no acompaña. V2 (enlace) debe usar `trim_in`.
+- El video dentro de una precomposición, o con fusión o inclinación, se compone en la CPU y lee el JPEG en el hilo de la interfaz.
+- Cambiar los fps del proyecto no recorta la salida de las capas de video hasta el siguiente deshacer o al abrir; se mantiene el último cuadro.
+- Si la app se mata a la fuerza durante una importación, ffmpeg termina por su cuenta y queda una carpeta `.parcial` (contarla en el vaciado de V2).
 - Candidata: limitar dónde busca `find_ffmpeg` dentro de Descargas.
