@@ -44,6 +44,11 @@ impl Raster {
         Raster { w, h, data, ver: next_ver(), inked }
     }
 
+    /// Bytes que ocupa en memoria.
+    pub fn memory(&self) -> usize {
+        self.data.len()
+    }
+
     /// `true` si no tiene ningún píxel visible.
     pub fn is_blank(&self) -> bool {
         !self.inked

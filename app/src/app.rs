@@ -4,6 +4,7 @@ mod catalog;
 mod copies;
 mod canvas;
 mod dialogs;
+mod history;
 mod dialogui;
 mod commands;
 mod edit;
@@ -1107,9 +1108,7 @@ impl LeonApp {
         // Un cambio del proyecto: Ctrl+Z vuelve a deshacer el proyecto, no la secuencia.
         self.sm_ui.last_was_seq = false;
         self.undo.push(p);
-        if self.undo.len() > 150 {
-            self.undo.remove(0);
-        }
+        history::trim(&mut self.undo, &self.project, history::UNDO_BUDGET);
         self.redo.clear();
         self.dirty = true;
     }
