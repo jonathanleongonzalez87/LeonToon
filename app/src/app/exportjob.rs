@@ -134,7 +134,7 @@ fn run(kind: ExportKind, root: &Project, a: u32, b: u32, scale: f32, transparent
 }
 
 /// Abre el archivo con el programa por defecto, o la carpeta (seleccionando el archivo) en el explorador.
-fn open_path(p: &Path, reveal: bool) {
+pub(super) fn open_path(p: &Path, reveal: bool) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -165,6 +165,11 @@ impl LeonApp {
     /// Empieza una exportación en segundo plano de los cuadros `a` a `b` (desde 0) de la composición principal.
     pub(super) fn start_export(&mut self, kind: ExportKind, a: u32, b: u32, scale: f32, transparent: bool) {
         if matches!(self.export, ExportState::Running(_)) {
+            return;
+        }
+        if let Some(name) = self.video.preparing() {
+            let detail = format!("Todavía se está preparando el video de «{name}»: espera a que termine y vuelve a exportar.");
+            self.finish_export(false, "Todavía no se puede exportar", detail, None);
             return;
         }
         let root = self.project.root_clone();

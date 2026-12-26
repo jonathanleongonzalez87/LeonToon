@@ -844,6 +844,9 @@ pub struct AudioRef {
     /// Si es el sonido de un video: la huella de su caché, de donde sale el WAV (`path` y `rel` apuntan al video original).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_key: Option<String>,
+    /// El archivo lo eligió la persona en esta sesión (no se guarda): solo entonces se admite una ruta de red.
+    #[serde(skip)]
+    pub picked: bool,
 }
 
 /// El video de una capa de video (ni los cuadros ni el sonido se guardan en el proyecto: salen de la caché).
@@ -907,12 +910,13 @@ impl AudioRef {
             let wav = crate::media::audio_path(&crate::media::cache_root()?, key);
             return (crate::media::valid_key(key) && wav.is_file()).then_some(wav);
         }
+        // Una ruta de red escrita en un proyecto ajeno conectaría con ese equipo solo por mirar si existe.
         let abs = std::path::PathBuf::from(&self.path);
-        if abs.is_file() {
+        if (self.picked || crate::media::safe_to_probe(&abs, base)) && abs.is_file() {
             return Some(abs);
         }
         let joined = base.zip(self.rel.as_ref()).map(|(b, r)| b.join(r))?;
-        joined.is_file().then_some(joined)
+        (crate::media::safe_to_probe(&joined, base) && joined.is_file()).then_some(joined)
     }
 }
 
@@ -1306,7 +1310,7 @@ impl Layer {
 
     /// Descarta referencias de video imposibles (un archivo dañado o ajeno).
     fn sanitize_media(&mut self, fps: u32) {
-        let ok = |v: &VideoRef| crate::media::valid_key(&v.key) && v.rate.is_finite() && (1.0..=120.0).contains(&v.rate) && v.frames <= crate::media::MAX_FRAMES && v.start < v.frames;
+        let ok = |v: &VideoRef| crate::media::valid_key(&v.key) && v.rate.is_finite() && (1.0..=120.0).contains(&v.rate) && v.frames <= crate::media::MAX_FRAMES && v.start < v.frames && (1..=120).contains(&v.base_fps);
         if self.video.as_ref().map_or(false, |v| !ok(v)) {
             self.video = None;
         }
@@ -3811,7 +3815,7 @@ mod animatic_sync_tests {
             assert!(p.layers[0].video.is_none() && p.layers[1].audio.is_none(), "{bad}");
         }
         let good = video(false, 24.0, 48);
-        for v in [VideoRef { rate: 0.0, ..good.clone() }, VideoRef { rate: f32::NAN, ..good.clone() }, VideoRef { frames: 9001, ..good.clone() }, VideoRef { start: 48, ..good.clone() }] {
+        for v in [VideoRef { rate: 0.0, ..good.clone() }, VideoRef { rate: f32::NAN, ..good.clone() }, VideoRef { frames: 9001, ..good.clone() }, VideoRef { start: 48, ..good.clone() }, VideoRef { base_fps: 0, per_frame: true, ..good.clone() }, VideoRef { base_fps: 121, ..good.clone() }] {
             let mut p = video_project(good.clone());
             p.layers[0].video = Some(v);
             p.sanitize();

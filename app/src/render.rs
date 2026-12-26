@@ -436,8 +436,8 @@ fn draw_video(pm: &mut Pixmap, p: &Project, layer: &Layer, frame: u32, t: &XKey,
     if !crate::media::valid_key(&v.key) {
         return;
     }
-    let max_side = (p.width.max(p.height) as f32 * scale * t.s.abs()).ceil().clamp(16.0, 8192.0) as u32;
-    let Some(photo) = p.sm.photo_file(&v.key, &root.join(&v.key), &crate::media::frame_file(n), max_side) else { return };
+    // Sin reducir: reducir en cada tamaño de vista costaba más que dibujar, y así vale lo que se precargó.
+    let Some(photo) = p.sm.photo_file(&v.key, &root.join(&v.key), &crate::media::frame_file(n), crate::media::MAX_SIDE) else { return };
     let size = (photo.pixmap.width() as f32, photo.pixmap.height() as f32);
     draw_fitted(pm, p, &photo.pixmap, size, t, scale, op, blend);
 }
@@ -609,8 +609,12 @@ pub fn find_ffprobe(ffmpeg: &Path) -> Option<std::path::PathBuf> {
     beside.or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(exe)).find(|c| c.is_file()))
 }
 
-/// Busca ffmpeg: en el PATH, junto al programa, donde lo deja winget o en carpetas típicas de descargas.
+/// Busca ffmpeg: el que señaló la persona, en el PATH, junto al programa o donde lo deja winget. No se mira en Descargas ni en
+/// carpetas sueltas: abrir un proyecto puede lanzarlo sin preguntar.
 pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
+    if let Some(p) = crate::media::chosen_ffmpeg() {
+        return Some(p);
+    }
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if let Some(paths) = std::env::var_os("PATH") {
         for d in std::env::split_paths(&paths) {
@@ -632,13 +636,6 @@ pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
         });
         if found.is_some() {
             return found;
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let home = std::path::PathBuf::from(home);
-    for base in [home.join("Downloads"), home.join("Descargas"), home.join("ffmpeg"), std::path::PathBuf::from("C:\\ffmpeg")] {
-        if let Some(c) = search_dir(&base, exe, 3) {
-            return Some(c);
         }
     }
     None

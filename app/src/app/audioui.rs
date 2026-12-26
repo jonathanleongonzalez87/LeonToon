@@ -59,7 +59,7 @@ impl LeonApp {
         self.lsel.clear();
         let mut l = Layer::new(name.clone());
         l.kind = LayerKind::Audio;
-        l.audio = Some(AudioRef { path: path.to_string_lossy().to_string(), rel, name: name.clone(), ..Default::default() });
+        l.audio = Some(AudioRef { path: path.to_string_lossy().to_string(), rel, name: name.clone(), picked: true, ..Default::default() });
         l.in_f = at;
         l.out_f = Some(at + frames - 1);
         self.project.layers.insert(0, l);

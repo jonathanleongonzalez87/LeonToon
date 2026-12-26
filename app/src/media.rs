@@ -20,7 +20,9 @@ pub const MAX_SECS: f64 = 300.0;
 pub const MAX_FRAMES: u32 = 9000;
 pub const MAX_CACHE_BYTES: u64 = 5 << 30;
 /// Lado mayor de los cuadros de la caché: sirven para ver y para exportar.
-const MAX_SIDE: u32 = 1920;
+pub const MAX_SIDE: u32 = 1920;
+/// Lo que se espera a ffprobe antes de darlo por colgado.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Versión del formato de la caché: cambiarla obliga a extraer de nuevo.
 const FORMAT: u32 = 1;
 const META: &str = "meta.json";
@@ -53,17 +55,79 @@ pub fn audio_path(root: &Path, key: &str) -> PathBuf {
     root.join(key).join(AUDIO)
 }
 
+/// El detalle técnico de un fallo va al registro de errores; a la persona se le dice en llano qué hacer.
+fn log(detail: &str) {
+    #[cfg(not(test))]
+    crate::app::log_line(detail);
+    #[cfg(test)]
+    eprintln!("{detail}");
+}
+
+// ---------- El ffmpeg que indicó la persona ----------
+
+#[cfg(not(test))]
+fn chosen_file() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?).join("LeonToon").join("ffmpeg.txt"))
+}
+
+#[cfg(test)]
+fn chosen_file() -> Option<PathBuf> {
+    None
+}
+
+/// ¿Es un ffmpeg de este equipo? (El nombre empieza por «ffmpeg» y no está en la red.)
+fn plausible_ffmpeg(p: &Path) -> bool {
+    on_local_disk(p) && p.file_name().map_or(false, |n| n.to_string_lossy().to_ascii_lowercase().starts_with("ffmpeg")) && p.is_file()
+}
+
+/// El ffmpeg que la persona señaló a mano alguna vez.
+pub fn chosen_ffmpeg() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(chosen_file()?).ok()?;
+    Some(PathBuf::from(text.trim())).filter(|p| plausible_ffmpeg(p))
+}
+
+pub fn remember_ffmpeg(ffmpeg: &Path) {
+    if let (true, Some(file)) = (plausible_ffmpeg(ffmpeg), chosen_file()) {
+        let done = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, ffmpeg.to_string_lossy().as_bytes()));
+        if let Err(e) = done {
+            log(&format!("No se pudo recordar dónde está ffmpeg: {e}"));
+        }
+    }
+}
+
 // ---------- Rutas ----------
+
+/// ¿La ruta es de una unidad de este equipo? Se mira por componentes: `//servidor`, `\\servidor` y sus mezclas (`\/`, `/\`) son
+/// la misma ruta de red para Windows.
+pub fn on_local_disk(path: &Path) -> bool {
+    if path.to_string_lossy().contains("://") {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) && path.has_root()
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute() && !path.to_string_lossy().starts_with("//")
+    }
+}
+
+/// ¿Se puede mirar esa ruta escrita en un proyecto sin conectar con un equipo ajeno? Las locales siempre; las de red, solo
+/// si están en el mismo recurso que el propio proyecto (abrirlo ya conectó con él).
+pub fn safe_to_probe(path: &Path, base: Option<&Path>) -> bool {
+    let prefix = |p: &Path| match p.components().next() {
+        Some(Component::Prefix(x)) => Some(x.as_os_str().to_ascii_lowercase()),
+        _ => None,
+    };
+    on_local_disk(path) || (!path.to_string_lossy().contains("://") && path.is_absolute() && base.map_or(false, |b| prefix(path).is_some() && prefix(path) == prefix(b)))
+}
 
 /// Comprueba la ruta de un video antes de tocarla: un archivo local (ni red ni direcciones), completo y de una extensión admitida.
 /// No mira si existe: así una ruta de red en un proyecto ajeno no llega a provocar una conexión.
 pub fn check_source(path: &Path) -> Result<(), String> {
-    let s = path.to_string_lossy();
-    if s.starts_with(r"\\") || s.starts_with("//") || s.contains("://") {
-        return Err("Solo se importan videos guardados en este equipo (no en la red)".into());
-    }
-    if !path.is_absolute() {
-        return Err("La ruta del video no es completa".into());
+    if !on_local_disk(path) {
+        return Err("Solo se importan videos guardados en una unidad de este equipo (no en la red)".into());
     }
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if !EXTENSIONS.contains(&ext.as_str()) {
@@ -145,21 +209,57 @@ fn input_args(src: &Path) -> Vec<OsString> {
 
 pub fn probe(ffprobe: &Path, src: &Path) -> Result<Info, String> {
     check_source(src)?;
-    let out = command(ffprobe)
-        .args(["-v", "error", "-print_format", "json", "-show_entries", "format=duration:stream=codec_type,avg_frame_rate,r_frame_rate,width,height"])
-        .args(input_args(src))
-        .output()
-        .map_err(|e| format!("No se pudo iniciar ffprobe: {e}"))?;
-    if !out.status.success() {
-        return Err("No se pudo leer el video (¿es un MP4 o MOV de verdad?)".into());
+    let mut cmd = command(ffprobe);
+    cmd.args(["-v", "error", "-print_format", "json", "-show_entries", "format=duration:stream=codec_type,avg_frame_rate,r_frame_rate,width,height"]).args(input_args(src));
+    let (ok, out) = output_within(cmd, PROBE_TIMEOUT).map_err(|e| {
+        log(&format!("ffprobe {}: {e}", src.display()));
+        "No se pudo leer el video: comprueba que ffmpeg está bien instalado («winget install Gyan.FFmpeg») y que el archivo se abre".to_string()
+    })?;
+    if !ok {
+        log(&format!("ffprobe no pudo con {}", src.display()));
+        return Err("No se pudo leer el video. ¿Es un MP4 o MOV de verdad y está completo?".into());
     }
-    parse_probe(&out.stdout)
+    parse_probe(&out)
+}
+
+/// La salida de un programa corto; si no termina a tiempo, se mata.
+fn output_within(mut cmd: Command, limit: std::time::Duration) -> Result<(bool, Vec<u8>), String> {
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().ok_or("sin salida")?;
+    std::thread::scope(|s| {
+        let reader = s.spawn(move || {
+            let mut buf = Vec::new();
+            let _ = (&mut out).take(1 << 20).read_to_end(&mut buf);
+            buf
+        });
+        let started = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Ok(st.success()),
+                Ok(None) if started.elapsed() < limit => std::thread::sleep(std::time::Duration::from_millis(10)),
+                other => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(match other {
+                        Err(e) => e.to_string(),
+                        _ => "tardó demasiado".to_string(),
+                    });
+                }
+            }
+        };
+        let buf = reader.join().unwrap_or_default();
+        status.map(|ok| (ok, buf))
+    })
 }
 
 // ---------- ffmpeg ----------
 
 /// El filtro que cambia la velocidad del sonido sin cambiar el tono. Cada paso de `atempo` admite de 0,5 a 2 sin saltarse muestras.
-pub fn atempo_chain(mut tempo: f64) -> String {
+pub fn atempo_chain(mut tempo: f64) -> Option<String> {
+    // Un valor imposible (un proyecto dañado) no llega al bucle: con 0 no terminaría nunca.
+    if !tempo.is_finite() || tempo <= 0.0 {
+        return None;
+    }
     let mut parts = Vec::new();
     while tempo < 0.5 {
         parts.push("atempo=0.5".to_string());
@@ -170,7 +270,7 @@ pub fn atempo_chain(mut tempo: f64) -> String {
         tempo /= 2.0;
     }
     parts.push(format!("atempo={tempo:.6}"));
-    parts.join(",")
+    Some(parts.join(","))
 }
 
 /// Los cuadros como JPEG. Sin `fps` (cuadro por cuadro) salen tal cual están en el video.
@@ -193,21 +293,25 @@ pub fn frames_args(src: &Path, dir: &Path, fps: Option<u32>) -> Vec<OsString> {
 }
 
 /// El sonido como WAV estéreo de 48 kHz, estirado o encogido si `tempo` no es 1.
-pub fn audio_args(src: &Path, out: &Path, tempo: f64) -> Vec<OsString> {
+pub fn audio_args(src: &Path, out: &Path, tempo: f64) -> Option<Vec<OsString>> {
+    let filter = atempo_chain(tempo)?;
     let mut a: Vec<OsString> = ["-nostdin", "-v", "error"].map(OsString::from).to_vec();
     a.extend(input_args(src));
     a.extend(["-map", "0:a:0", "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le"].map(OsString::from));
     if (tempo - 1.0).abs() > 1e-6 {
-        a.extend([OsString::from("-af"), atempo_chain(tempo).into()]);
+        a.extend([OsString::from("-af"), filter.into()]);
     }
     a.extend(["-t", &(MAX_SECS / tempo.min(1.0)).ceil().to_string(), "-progress", "pipe:1"].map(OsString::from));
     a.push(out.into());
-    a
+    Some(a)
 }
 
 /// Lanza ffmpeg, informa del avance (`frame=N` de `-progress`) y lo mata si se cancela.
 fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>, progress: &Progress, on_frame: impl Fn(u32) + Send) -> Result<(), String> {
-    let mut child = command(ffmpeg).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("No se pudo iniciar ffmpeg: {e}"))?;
+    let mut child = command(ffmpeg).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
+        log(&format!("ffmpeg no arrancó: {e}"));
+        "No se pudo abrir ffmpeg. Reinstálalo con «winget install Gyan.FFmpeg»".to_string()
+    })?;
     let (out, mut err) = (child.stdout.take(), child.stderr.take());
     // Lo último que escribió como error (se vacía en otro hilo: una tubería llena dejaría a ffmpeg esperando).
     let tail = Arc::new(Mutex::new(String::new()));
@@ -246,14 +350,16 @@ fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>, progress: &Progress, on_frame:
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("Falló ffmpeg: {e}"));
+                    log(&format!("Se perdió ffmpeg: {e}"));
+                    return Err("ffmpeg dejó de responder: vuelve a intentarlo".to_string());
                 }
             }
         }
     })?;
     if !status.success() {
         let t = tail.lock().map(|t| t.clone()).unwrap_or_default();
-        return Err(format!("ffmpeg no pudo leer el video: {}", t.lines().last().unwrap_or("error desconocido")));
+        log(&format!("ffmpeg falló: {}", t.trim()));
+        return Err("No se pudo sacar el video: puede estar dañado o usar un formato que no se admite. Prueba a guardarlo otra vez como MP4 (H.264)".into());
     }
     Ok(())
 }
@@ -306,7 +412,10 @@ impl Options {
 /// La huella de una extracción: el contenido (tamaño, principio y final del archivo) y cómo se extrae. No depende de la ruta.
 pub fn fingerprint(src: &Path, per_frame: bool, rate: f32, base_fps: u32) -> Result<String, String> {
     const CHUNK: u64 = 1 << 20;
-    let io = |e: std::io::Error| format!("No se pudo leer el video: {e}");
+    let io = |e: std::io::Error| {
+        log(&format!("No se pudo leer el video: {e}"));
+        "No se pudo leer el archivo del video: comprueba que sigue ahí y que no lo está usando otro programa".to_string()
+    };
     let mut f = std::fs::File::open(src).map_err(io)?;
     let len = f.metadata().map_err(io)?.len();
     let mut h = Sha256::new();
@@ -347,19 +456,55 @@ fn estimate(info: &Info, rate: f32) -> (u32, u64) {
     (frames, (frames as f64 * pixels * 0.17 + if info.has_audio { info.duration * 192_000.0 } else { 0.0 }) as u64)
 }
 
-fn check_limits(info: &Info, rate: f32, used: u64, root: &Path) -> Result<u32, String> {
+/// Por qué no se puede importar un video de una forma.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Blocked {
+    Video(String),
+    Full { used: u64, need: u64 },
+}
+
+impl Blocked {
+    pub fn text(&self) -> String {
+        match self {
+            Blocked::Video(t) => t.clone(),
+            Blocked::Full { used, need } => {
+                let gb = |b: u64| format!("{:.1}", b as f64 / (1u64 << 30) as f64).replace('.', ",");
+                format!("No cabe en la caché de video: ocupa {} GB de 5 GB y este video necesita unos {} GB. Libera espacio en su carpeta y vuelve a importar", gb(*used), gb(*need))
+            }
+        }
+    }
+}
+
+fn minutes(secs: f64) -> String {
+    let s = secs.round() as u64;
+    if s < 60 {
+        format!("{s} s")
+    } else {
+        format!("{} min {:02} s", s / 60, s % 60)
+    }
+}
+
+fn check_limits(info: &Info, rate: f32, used: u64) -> Result<u32, Blocked> {
     if !(1.0..=120.0).contains(&rate) {
-        return Err(format!("El video va a {rate:.0} cuadros por segundo: impórtalo conservando la duración"));
+        return Err(Blocked::Video(format!("El video va a {rate:.0} cuadros por segundo y cuadro por cuadro admite hasta 120")));
     }
     let (frames, bytes) = estimate(info, rate);
-    if info.duration > MAX_SECS || frames > MAX_FRAMES {
-        return Err(format!("El video es demasiado largo ({:.0} s, {frames} cuadros): el máximo es 5 minutos o {MAX_FRAMES} cuadros. Recórtalo antes de importarlo", info.duration));
+    if info.duration > MAX_SECS {
+        return Err(Blocked::Video(format!("El video dura {} y el máximo es 5 min. Recórtalo y vuelve a importarlo", minutes(info.duration))));
+    }
+    if frames > MAX_FRAMES {
+        return Err(Blocked::Video(format!("El video dura {}: así serían {frames} cuadros y el máximo es {MAX_FRAMES}. Recórtalo y vuelve a importarlo", minutes(info.duration))));
     }
     if used + bytes > MAX_CACHE_BYTES {
-        let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
-        return Err(format!("No cabe en la caché de video: ocupa {:.1} GB de 5 GB y este video necesita unos {:.1} GB. Está en {}: libera espacio ahí y vuelve a importar", gb(used), gb(bytes), root.display()));
+        return Err(Blocked::Full { used, need: bytes });
     }
     Ok(frames)
+}
+
+/// Qué impide importar el video de cada forma: conservando la duración y cuadro por cuadro. Se mira antes de preguntar.
+pub fn check_import(info: &Info, base_fps: u32, root: &Path) -> [Option<Blocked>; 2] {
+    let used = used_bytes(root);
+    [false, true].map(|per_frame| check_limits(info, Options { per_frame, base_fps }.rate(info), used).err())
 }
 
 /// Lo que salió de una importación.
@@ -372,21 +517,28 @@ pub struct Extracted {
     pub from_cache: bool,
 }
 
+fn cache_error(e: std::io::Error) -> String {
+    log(&format!("Caché de video: {e}"));
+    "No se pudo escribir en la caché de video: comprueba que hay espacio libre en el disco".to_string()
+}
+
 /// Deja los cuadros y el sonido del video en la caché. Se extrae en una carpeta `.parcial` que solo pasa a ser la buena al
 /// terminar: cancelar o fallar no deja nada a medias.
 pub fn extract(ffmpeg: &Path, root: &Path, src: &Path, info: &Info, opt: Options, progress: &Progress) -> Result<Extracted, String> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     check_source(src)?;
+    if !(1..=120).contains(&opt.base_fps) {
+        return Err("Los cuadros por segundo del proyecto no sirven para importar video".into());
+    }
     let rate = opt.rate(info);
     let key = fingerprint(src, opt.per_frame, rate, opt.base_fps)?;
     if let Some(m) = cached(root, &key) {
         progress.set(1.0);
         return Ok(Extracted { key, frames: m.frames, audio: m.audio, from_cache: true });
     }
-    let expected = check_limits(info, rate, used_bytes(root), root)?;
+    let expected = check_limits(info, rate, used_bytes(root)).map_err(|b| b.text())?;
     let part = root.join(format!("{key}.{}-{}.parcial", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    std::fs::create_dir_all(root).map_err(|e| format!("No se pudo crear la caché de video: {e}"))?;
-    std::fs::create_dir(&part).map_err(|e| format!("No se pudo crear la caché de video: {e}"))?;
+    std::fs::create_dir_all(root).and_then(|()| std::fs::create_dir(&part)).map_err(cache_error)?;
     let result = fill(ffmpeg, &part, src, info, opt, expected, progress).and_then(|meta| publish(root, &part, &key).map(|()| meta));
     match result {
         Ok(m) => {
@@ -422,12 +574,13 @@ fn fill(ffmpeg: &Path, dir: &Path, src: &Path, info: &Info, opt: Options, expect
         progress.set_phase("Sacando el sonido");
         progress.set(share);
         let tempo = if opt.per_frame { opt.base_fps as f64 / opt.rate(info) as f64 } else { 1.0 };
-        run_ffmpeg(ffmpeg, audio_args(src, &dir.join(AUDIO), tempo), progress, |_| {})?;
+        let args = audio_args(src, &dir.join(AUDIO), tempo).ok_or("No se puede ajustar la velocidad del sonido de este video")?;
+        run_ffmpeg(ffmpeg, args, progress, |_| {})?;
         files.push((AUDIO.into(), std::fs::metadata(dir.join(AUDIO)).map_err(|_| "No se pudo sacar el sonido del video")?.len()));
     }
-    let (width, height) = image::image_dimensions(dir.join(frame_file(0))).map_err(|e| format!("No se pudo leer un cuadro: {e}"))?;
+    let (width, height) = image::image_dimensions(dir.join(frame_file(0))).map_err(|e| cache_error(std::io::Error::other(e)))?;
     let meta = Meta { version: FORMAT, frames, width, height, audio: info.has_audio, files };
-    std::fs::write(dir.join(META), serde_json::to_vec(&meta).map_err(|e| e.to_string())?).map_err(|e| format!("No se pudo guardar la caché: {e}"))?;
+    std::fs::write(dir.join(META), serde_json::to_vec(&meta).map_err(|e| e.to_string())?).map_err(cache_error)?;
     Ok(meta)
 }
 
@@ -442,9 +595,9 @@ fn publish(root: &Path, part: &Path, key: &str) -> Result<(), String> {
         }
         let bin = root.join("_papelera");
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        std::fs::create_dir_all(&bin).and_then(|()| std::fs::rename(&dest, bin.join(format!("{key}-{stamp}")))).map_err(|e| format!("No se pudo apartar una caché incompleta: {e}"))?;
+        std::fs::create_dir_all(&bin).and_then(|()| std::fs::rename(&dest, bin.join(format!("{key}-{stamp}")))).map_err(cache_error)?;
     }
-    std::fs::rename(part, &dest).map_err(|e| format!("No se pudo guardar la caché: {e}"))
+    std::fs::rename(part, &dest).map_err(cache_error)
 }
 
 /// Limpia una extracción sin terminar: solo los archivos que esta escribe y, si queda vacía, la carpeta.
@@ -553,8 +706,13 @@ pub mod tests {
     fn only_local_video_files_are_accepted() {
         let ok = temp("rutas").join("a.MP4");
         assert!(check_source(&ok).is_ok());
-        for bad in [r"\\servidor\recurso\a.mp4", "//servidor/a.mp4", r"\\?\UNC\servidor\a.mp4", "http://ejemplo.com/a.mp4", "a.mp4", "C:/videos/a.mkv", "C:/videos/lista.m3u8"] {
+        // Windows toma cualquier mezcla de barras como ruta de red.
+        for bad in [r"\/servidor\recurso\a.mp4", r"/\servidor\recurso\a.mp4", r"\\?\C:\videos\a.mp4", r"\\.\C:\videos\a.mp4", "C:a.mp4", r"\videos\a.mp4", r"\\servidor\recurso\a.mp4", "//servidor/a.mp4", r"\\?\UNC\servidor\a.mp4", "http://ejemplo.com/a.mp4", "a.mp4", "C:/videos/a.mkv", "C:/videos/lista.m3u8"] {
             assert!(check_source(Path::new(bad)).is_err(), "{bad}");
+        }
+        let share = Path::new(r"\\nas\obra");
+        for (p, base, safe) in [(r"\\nas\obra\v.wav", Some(share), true), (r"\\otro\obra\v.wav", Some(share), false), (r"\/nas\obra\v.wav", None, false), (r"C:\v.wav", None, true)] {
+            assert_eq!(safe_to_probe(Path::new(p), base), safe || !cfg!(windows) && p.starts_with('C'), "{p}");
         }
         std::fs::write(&ok, b"x").unwrap();
         let base = ok.parent().unwrap();
@@ -566,7 +724,7 @@ pub mod tests {
     #[test]
     fn ffmpeg_only_reads_local_files_through_argument_lists() {
         let src = Path::new("C:/mis videos/toma 1.mp4");
-        for args in [frames_args(src, Path::new("C:/cache/100%"), Some(24)), audio_args(src, Path::new("C:/cache/audio.wav"), 0.8)] {
+        for args in [frames_args(src, Path::new("C:/cache/100%"), Some(24)), audio_args(src, Path::new("C:/cache/audio.wav"), 0.8).unwrap()] {
             let a: Vec<String> = args.iter().map(|s| s.to_string_lossy().into_owned()).collect();
             let i = a.iter().position(|s| s == "-i").unwrap();
             assert_eq!(a[i - 4..i], ["-protocol_whitelist", "file", "-f", "mov"]);
@@ -574,10 +732,13 @@ pub mod tests {
         }
         let v = frames_args(src, Path::new("C:/cache/100%"), None);
         assert!(v.iter().any(|a| a == "passthrough") && v.last().unwrap().to_string_lossy().contains("100%%"));
-        assert!(audio_args(src, Path::new("a.wav"), 0.8).iter().any(|a| a == "atempo=0.800000"));
-        assert!(!audio_args(src, Path::new("a.wav"), 1.0).iter().any(|a| a == "-af"));
-        assert_eq!(atempo_chain(0.2), "atempo=0.5,atempo=0.5,atempo=0.800000");
-        assert_eq!(atempo_chain(5.0), "atempo=2.0,atempo=2.0,atempo=1.250000");
+        assert!(audio_args(src, Path::new("a.wav"), 0.8).unwrap().iter().any(|a| a == "atempo=0.800000"));
+        assert!(!audio_args(src, Path::new("a.wav"), 1.0).unwrap().iter().any(|a| a == "-af"));
+        assert_eq!(atempo_chain(0.2).unwrap(), "atempo=0.5,atempo=0.5,atempo=0.800000");
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(atempo_chain(bad).is_none() && audio_args(src, Path::new("a.wav"), bad).is_none(), "{bad}");
+        }
+        assert_eq!(atempo_chain(5.0).unwrap(), "atempo=2.0,atempo=2.0,atempo=1.250000");
     }
 
     #[test]
@@ -605,13 +766,15 @@ pub mod tests {
     #[test]
     fn too_long_videos_and_a_full_cache_are_rejected() {
         let info = Info { duration: 10.0, fps: 30.0, width: 1920, height: 1080, has_audio: true };
-        let root = Path::new("C:/cache");
-        assert_eq!(check_limits(&info, 24.0, 0, root), Ok(240));
-        assert!(check_limits(&Info { duration: 301.0, ..info }, 24.0, 0, root).unwrap_err().contains("demasiado largo"));
-        assert!(check_limits(&Info { duration: 160.0, ..info }, 60.0, 0, root).unwrap_err().contains("demasiado largo"));
-        let full = check_limits(&info, 24.0, MAX_CACHE_BYTES - 1000, root).unwrap_err();
-        assert!(full.contains("No cabe") && full.contains("cache"), "{full}");
-        assert!(check_limits(&info, 240.0, 0, root).is_err());
+        assert_eq!(check_limits(&info, 24.0, 0), Ok(240));
+        assert!(check_limits(&Info { duration: 370.0, ..info }, 24.0, 0).unwrap_err().text().contains("dura 6 min 10 s y el máximo es 5 min"));
+        assert!(check_limits(&Info { duration: 160.0, ..info }, 60.0, 0).unwrap_err().text().contains("9600 cuadros"));
+        let full = check_limits(&info, 24.0, MAX_CACHE_BYTES - 1000).unwrap_err();
+        assert!(matches!(full, Blocked::Full { .. }) && full.text().contains("5 GB"), "{full:?}");
+        assert!(check_limits(&info, 240.0, 0).is_err());
+        // Se mira cada forma por separado: aquí solo cabe conservando la duración.
+        let [keep, per] = check_import(&Info { duration: 160.0, fps: 60.0, ..info }, 24, Path::new("C:/no/existe"));
+        assert!(keep.is_none() && per.is_some());
     }
 
     #[test]

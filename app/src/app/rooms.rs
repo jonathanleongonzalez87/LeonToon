@@ -19,6 +19,9 @@ impl LeonApp {
                 .set_title("No encuentro ffmpeg: indica dónde está ffmpeg.exe")
                 .add_filter("ffmpeg", &["exe"])
                 .pick_file();
+            if let Some(f) = &self.ffmpeg {
+                crate::media::remember_ffmpeg(f);
+            }
         }
         self.ffmpeg.clone()
     }

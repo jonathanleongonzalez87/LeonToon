@@ -930,6 +930,10 @@ impl LeonApp {
     }
 
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // Mientras se importa un video no se cambia nada: las capas van donde se empezó.
+        if self.video.importing() {
+            return;
+        }
         // Proyectos soltados sobre la ventana
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(p) = dropped {

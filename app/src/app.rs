@@ -51,6 +51,8 @@ mod timeline;
 mod zoomfit;
 
 pub use safety::install_panic_hook;
+#[cfg(not(test))]
+pub(crate) use safety::log_line;
 
 use crate::model::{Drawing, Interp, Layer, LayerKind, Project, Rgba, ShapeKind, Stroke, XKey};
 use crate::tracks::Prop;

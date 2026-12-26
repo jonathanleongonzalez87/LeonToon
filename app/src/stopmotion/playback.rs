@@ -151,6 +151,12 @@ impl Loader {
     }
 }
 
+impl Default for Loader {
+    fn default() -> Self {
+        Loader::new()
+    }
+}
+
 impl Drop for Loader {
     fn drop(&mut self) {
         // Al soltar el emisor, el hilo termina al vaciar la cola.
@@ -190,7 +196,7 @@ impl std::fmt::Debug for SmCache {
 }
 
 /// Fotos descodificadas que se conservan para exportar (con varios cuadros seguidos suelen repetirse).
-const KEEP_PHOTOS: usize = 6;
+const KEEP_PHOTOS: usize = 12;
 
 fn stamp(dir: &Path) -> Option<(u128, u64)> {
     let m = std::fs::metadata(dir.join(SEQUENCE_FILE)).ok()?;
@@ -250,6 +256,8 @@ impl SmCache {
         }
         let photo = Arc::new(Photo { pixmap });
         if let Ok(mut g) = self.0.lock() {
+            // Otro hilo (la precarga) pudo leerla a la vez: que no ocupe dos sitios.
+            g.photos.retain(|(k, _)| *k != key);
             g.photos.push((key, photo.clone()));
             while g.photos.len() > KEEP_PHOTOS {
                 g.photos.remove(0);
