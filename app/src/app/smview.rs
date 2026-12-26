@@ -86,21 +86,8 @@ impl LeonApp {
         let (pw, ph) = (self.project.width as f32, self.project.height as f32);
         let quad = |fr: u32, w: &Want, color: Color32| {
             let Some((tex, _)) = self.sm_tex.get(&w.key) else { return };
-            let (sw, sh) = (w.source.width.max(1) as f32, w.source.height.max(1) as f32);
-            let fit = (pw / sw).min(ph / sh);
-            let (rw, rh) = (sw * fit, sh * fit);
-            let (x0, y0) = ((pw - rw) / 2.0, (ph - rh) / 2.0);
-            let t = self.project.effective_at(li, fr);
-            let map = |p: [f32; 2]| {
-                let q = t.apply(pw, ph, p);
-                Pos2::new(origin.x + q[0] * z, origin.y + q[1] * z)
-            };
-            let mut mesh = egui::Mesh::with_texture(tex.id());
-            for (p, uv) in [([x0, y0], [0.0, 0.0]), ([x0 + rw, y0], [1.0, 0.0]), ([x0 + rw, y0 + rh], [1.0, 1.0]), ([x0, y0 + rh], [0.0, 1.0])] {
-                mesh.vertices.push(egui::epaint::Vertex { pos: map(p), uv: Pos2::new(uv[0], uv[1]), color });
-            }
-            mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-            painter.add(Shape::mesh(mesh));
+            let size = (w.source.width.max(1) as f32, w.source.height.max(1) as f32);
+            paint_fitted(painter, tex.id(), size, (pw, ph), self.project.effective_at(li, fr), origin, z, color);
         };
         let current = self.sm_want(r, f);
         // La foto de este cuadro va debajo; el papel cebolla va ENCIMA, translúcido, porque una foto ocupa todo el cuadro
@@ -130,4 +117,18 @@ impl LeonApp {
             }
         }
     }
+}
+/// Una imagen ajustada al cuadro del proyecto sin deformarse, con la transformación de la capa (la usan Stop Motion y video).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_fitted(painter: &egui::Painter, tex: egui::TextureId, (sw, sh): (f32, f32), (pw, ph): (f32, f32), t: XKey, origin: Pos2, z: f32, color: Color32) {
+    let fit = (pw / sw).min(ph / sh);
+    let (rw, rh) = (sw * fit, sh * fit);
+    let (x0, y0) = ((pw - rw) / 2.0, (ph - rh) / 2.0);
+    let mut mesh = egui::Mesh::with_texture(tex);
+    for (p, uv) in [([x0, y0], [0.0, 0.0]), ([x0 + rw, y0], [1.0, 0.0]), ([x0 + rw, y0 + rh], [1.0, 1.0]), ([x0, y0 + rh], [0.0, 1.0])] {
+        let q = t.apply(pw, ph, p);
+        mesh.vertices.push(egui::epaint::Vertex { pos: Pos2::new(origin.x + q[0] * z, origin.y + q[1] * z), uv: Pos2::new(uv[0], uv[1]), color });
+    }
+    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+    painter.add(Shape::mesh(mesh));
 }

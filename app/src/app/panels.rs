@@ -67,7 +67,7 @@ impl LeonApp {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.spacing_mut().slider_width = 64.0;
             // El selector de editor del hueco principal vive en la cabecera de herramienta (si la sala tiene ese hueco).
-            if self.room_kind().slots().contains(&Slot::Main) {
+            if self.has_slot(Slot::Main) {
                 self.slot_combo(ui, Slot::Main, 150.0);
                 ui.separator();
             }
@@ -197,8 +197,15 @@ impl LeonApp {
 
     // ---------- Columna derecha ----------
 
-    /// Devuelve la posición vertical donde termina la lista de capas (el borde que se arrastra para repartir la columna).
-    pub(super) fn right_column(&mut self, ui: &mut egui::Ui, rect: Rect) -> f32 {
+    /// Devuelve dónde empieza y dónde termina la lista de capas (su borde de abajo se arrastra para repartir la columna).
+    pub(super) fn right_column(&mut self, ui: &mut egui::Ui, mut rect: Rect) -> (f32, f32) {
+        if self.has_slot(Slot::Monitor) {
+            // La vista previa va arriba, con la proporción del proyecto y sin pasar del 30 % de la columna.
+            let natural = UiScale::AREA_HEADER + 16.0 + (rect.width() - 16.0) * self.project.height as f32 / self.project.width.max(1) as f32;
+            let mh = natural.min(rect.height() * 0.3).max(100.0);
+            self.draw_slot(ui, Rect::from_min_size(rect.min, Vec2::new(rect.width(), mh)), Slot::Monitor);
+            rect.min.y += mh + 2.0;
+        }
         let rows = self.project.layers.len() as f32;
         let auto = (28.0 + 8.0 + rows * 28.0 + 64.0 + if self.project.in_comp() { 26.0 } else { 0.0 }).min(rect.height() * 0.45).max(150.0);
         // La persona puede fijar el alto de la lista de capas; las propiedades se quedan con al menos 120 px.
@@ -207,7 +214,7 @@ impl LeonApp {
         let pr = Rect::from_min_max(Pos2::new(rect.min.x, lr.max.y + 2.0), rect.max);
         self.draw_slot(ui, lr, Slot::Layers);
         self.draw_slot(ui, pr, Slot::Props);
-        lr.max.y
+        (lr.min.y, lr.max.y)
     }
 
     /// La lista de capas con sus botones (sin cabecera: sirve para el área de capas y para el editor «Capas»).
@@ -226,6 +233,7 @@ impl LeonApp {
             Group(usize),
             MoveTo(usize, usize),
             Leave(usize),
+            Separate(usize),
             Ungroup(usize),
             Fold(usize),
             Drop(usize, crate::model::LayerDrop),
@@ -308,12 +316,21 @@ impl LeonApp {
                 } else {
                     eye.min.x - 4.0
                 };
+                // La pareja enlazada se marca con dos eslabones junto al nombre.
+                let partner = self.project.linked(i);
+                let name_end = if partner.is_some() { name_end - 18.0 } else { name_end };
                 let col = if l.visible { TX } else { INK3 };
                 let mut job = egui::text::LayoutJob::simple_singleline(l.name.clone(), FontId::proportional(12.5), col);
                 job.wrap = egui::text::TextWrapping::truncate_at_width((name_end - r.min.x - 26.0).max(8.0));
                 let name = p.layout_job(job);
                 let cut = name.elided;
+                let chain = Rect::from_min_size(Pos2::new(r.min.x + 30.0 + name.size().x, r.center().y - 4.0), Vec2::new(14.0, 8.0));
                 p.galley(Pos2::new(r.min.x + 26.0, r.center().y - name.size().y * 0.5), name, col);
+                if partner.is_some() {
+                    for dx in [0.0, 6.0] {
+                        p.rect_stroke(Rect::from_min_size(chain.min + Vec2::new(dx, 1.0), Vec2::new(8.0, 6.0)), 3.0, stk(1.2, ACCENT2), EStrokeKind::Inside);
+                    }
+                }
                 if !l.tracks.is_empty() {
                     p.rect_filled(kf, 3.0, BG4);
                     p.text(kf.center(), Align2::CENTER_CENTER, "KF", FontId::proportional(9.0), KEY_GOLD);
@@ -348,6 +365,8 @@ impl LeonApp {
                     Some("Mostrar u ocultar la capa".to_string())
                 } else if over(lk) {
                     Some("Bloquear o desbloquear la capa".to_string())
+                } else if let Some(j) = partner.filter(|_| over(chain)) {
+                    Some(format!("Enlazada con «{}»: se mueven, recortan y cortan juntas", self.project.layers[j].name))
                 } else if cut {
                     Some(l.name.clone())
                 } else {
@@ -412,6 +431,10 @@ impl LeonApp {
                             lacts.push(LAct::Unprecompose(i));
                             ui.close_menu();
                         }
+                    }
+                    if partner.is_some() && ui.button("Separar video y audio").clicked() {
+                        lacts.push(LAct::Separate(i));
+                        ui.close_menu();
                     }
                     if member_of.is_some() && ui.button("Sacar de la colección").clicked() {
                         lacts.push(LAct::Leave(i));
@@ -497,6 +520,7 @@ impl LeonApp {
                 }
                 LAct::MoveTo(i, ci) => self.move_to_collection(i, ci),
                 LAct::Leave(i) => self.leave_collection(i),
+                LAct::Separate(i) => self.separate_linked(i),
                 LAct::Ungroup(i) => {
                     self.cl = i;
                     self.ungroup_current();
@@ -581,11 +605,20 @@ impl LeonApp {
             RightKind::Color => {
                 self.palette_groups(ui);
                 ui.add_space(6.0);
-                panel_header(ui, "Dibujos de la capa");
-                self.level_strip(ui);
+                // Un video no tiene dibujos.
+                if self.layer().video.is_none() {
+                    panel_header(ui, "Dibujos de la capa");
+                    self.level_strip(ui);
+                }
             }
             RightKind::Palettes => self.palette_panel(ui),
             RightKind::Interp => {
+                // En motion graphics las curvas van a la vista, encima de las claves.
+                if self.set_id() == "mg" {
+                    panel_header(ui, "Curvas de la capa");
+                    self.curves_panel(ui);
+                    ui.add_space(6.0);
+                }
                 panel_header(ui, "Claves de la capa");
                 self.anim_panel(ui);
                 ui.add_space(6.0);
@@ -842,17 +875,19 @@ impl LeonApp {
         } else if let Some(a) = &layer.audio {
             muted(ui, format!("Archivo: {} · recorte del principio: {:.2} s. Arrastrar el borde izquierdo de la barra recorta.", a.name, a.offset));
         }
+        let (mut new_in, mut new_out) = (None, None);
         ui.label(RichText::new("Barra de la capa").color(MU));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Entrada").color(MU));
             let mut a = layer.in_f + 1;
             if ui.add(egui::DragValue::new(&mut a).range(1..=len.max(1))).changed() {
-                layer.in_f = (a - 1).min(layer.out_frame(len));
+                new_in = Some(a - 1);
             }
             ui.label(RichText::new("Salida").color(MU));
             let mut to_end = layer.out_f.is_none();
-            if ui.checkbox(&mut to_end, "al final").on_hover_text("La capa se ve hasta el último cuadro del proyecto").changed() {
-                layer.out_f = if to_end { None } else { Some(layer.out_frame(len)) };
+            // Un video acaba donde acaba su último cuadro: no puede seguir «al final».
+            if layer.video.is_none() && ui.checkbox(&mut to_end, "al final").on_hover_text("La capa se ve hasta el último cuadro del proyecto").changed() {
+                new_out = Some(if to_end { None } else { Some(layer.out_frame(len)) });
             }
         });
         if let Some(o) = layer.out_f {
@@ -860,7 +895,7 @@ impl LeonApp {
                 ui.add_space(52.0);
                 let mut b = o + 1;
                 if ui.add(egui::DragValue::new(&mut b).range((layer.in_f + 1)..=len.max(1))).changed() {
-                    layer.out_f = Some(b - 1);
+                    new_out = Some(Some(b - 1));
                 }
             });
         }
@@ -872,9 +907,22 @@ impl LeonApp {
                 }
             }
         });
-        if shift != 0 {
+        // La barra se cambia en el modelo: así su pareja enlazada va con ella. Arrastrar un número ya se puede deshacer.
+        let mut done = true;
+        if let Some(f) = new_in {
+            done &= self.project.trim_layer_in(cl, f);
+        }
+        if let Some(o) = new_out {
+            done &= self.project.trim_layer_out(cl, o);
+        }
+        if !done {
+            self.say(LINK_LOCKED);
+        }
+        if shift != 0 && self.project.link_blocked(cl) {
+            self.say(LINK_LOCKED);
+        } else if shift != 0 {
             self.checkpoint();
-            self.project.layers[cl].shift_time(shift);
+            self.project.shift_layer(cl, shift);
         }
     }
     /// Dibuja en `rect` el plano del cuadro (`shot`) y, si hay una transición en curso, su resultado, con el número del plano y el
@@ -940,14 +988,19 @@ impl LeonApp {
     }
 
     pub(super) fn preview_panel(&mut self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
-        let h = w * self.project.height as f32 / self.project.width as f32;
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+        // Entera dentro del hueco: a lo ancho, o más chica y centrada si no cabe de alto.
+        let full = ui.available_width();
+        let ratio = self.project.height as f32 / self.project.width.max(1) as f32;
+        let room_h = ui.clip_rect().max.y - ui.cursor().min.y - 8.0;
+        let h = (full * ratio).min(room_h.max(40.0));
+        let w = h / ratio;
+        let (line, resp) = ui.allocate_exact_size(Vec2::new(full, h), Sense::click());
+        let rect = Rect::from_center_size(line.center(), Vec2::new(w, h));
         let painter = ui.painter_at(rect);
         let z = w / self.project.width as f32;
         let fps = self.project.fps.max(1);
-        // En la sala Storyboard se ve el plano que está bajo la cabeza de la línea de tiempo, con su transición.
-        let shot = if self.room_kind() == RoomKind::Story { crate::animatic::locate(&self.project.storyboard, fps, self.head_frame()) } else { None };
+        // Con la tira del storyboard se ve el plano que está bajo su cabeza, con su transición.
+        let shot = if self.story_time() { crate::animatic::locate(&self.project.storyboard, fps, self.head_frame()) } else { None };
         match shot {
             Some(shot) => self.paint_story_shot(&painter, rect, &shot),
             None => self.paint_scene(&painter, rect.min, z, self.frame, false, false),
@@ -998,6 +1051,14 @@ impl LeonApp {
                 if self.layer().kind == LayerKind::Text {
                     self.text_panel(ui);
                 }
+                if let Some(v) = &self.layer().video {
+                    let shown = self.layer().video_frame(self.frame, self.project.fps).unwrap_or(0);
+                    panel_header(ui, "Video");
+                    row(ui, "Archivo", v.name.clone());
+                    row(ui, "En el video", format!("{} de {}", shown + 1, v.frames));
+                    row(ui, "Velocidad", if v.per_frame { "Cuadro por cuadro".into() } else { "Conserva la duración".to_string() });
+                }
+                self.video_actions(ui);
                 if self.layer().kind == LayerKind::Solid {
                     panel_header(ui, "Color de fondo");
                     let cl = self.cl;
@@ -1012,10 +1073,12 @@ impl LeonApp {
                 let key = l.key_at_or_before(self.frame);
                 let num = key.and_then(|k| l.drawing_number(k)).map(|n| format!("#{}", n + 1)).unwrap_or_else(|| "vacío".into());
                 let strokes = l.drawing_at(self.frame).map_or(0, |d| d.strokes.len());
-                panel_header(ui, "Cuadro actual");
-                row(ui, "Cuadro", format!("{} de {}", self.frame + 1, self.project.length));
-                row(ui, "Dibujo", num);
-                row(ui, "Trazos", strokes.to_string());
+                if l.video.is_none() {
+                    panel_header(ui, "Cuadro actual");
+                    row(ui, "Cuadro", format!("{} de {}", self.frame + 1, self.project.length));
+                    row(ui, "Dibujo", num);
+                    row(ui, "Trazos", strokes.to_string());
+                }
                 let t = l.transform_at(self.frame);
                 panel_header(ui, "Transformación");
                 row(ui, "Posición X", format!("{:.0} px", t.x));

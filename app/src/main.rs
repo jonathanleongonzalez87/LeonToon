@@ -9,6 +9,7 @@ mod demo_animatic;
 mod pdf;
 mod demo_sm;
 mod demo_sm_fotos;
+mod media;
 mod brush;
 mod capture;
 mod model;
@@ -37,10 +38,14 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    // Para capturas: LEONTOON_VENTANA=ancho,alto fija el tamaño de la ventana (por ejemplo, el mínimo).
+    let asked = std::env::var("LEONTOON_VENTANA").ok().and_then(|v| v.split_once(',').and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?])));
+    let size: [f32; 2] = asked.filter(|_| screenshot.is_some()).unwrap_or([1440.0, 900.0]);
+
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("LeonToon — Estudio de animación 2D")
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size(size)
             .with_min_inner_size([960.0, 620.0])
             // Icono de la ventana y de la barra de tareas (kit de UI del prototipo, opción A).
             .with_icon(eframe::egui::IconData { rgba: include_bytes!("../assets/icon_256.rgba").to_vec(), width: 256, height: 256 }),

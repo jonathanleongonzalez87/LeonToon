@@ -82,13 +82,16 @@ fn rich_project() -> Project {
     bitmap.keys.insert(0, Arc::new(Drawing { strokes: Vec::new(), raster: Some(Arc::new(r)) }));
     p.layers.push(bitmap);
 
-    for (i, k) in [LayerKind::Solid, LayerKind::Null, LayerKind::Text, LayerKind::Light, LayerKind::Camera, LayerKind::StopMotion, LayerKind::Collection, LayerKind::Precomp, LayerKind::Audio, LayerKind::TimeCode].into_iter().enumerate() {
+    for (i, k) in [LayerKind::Solid, LayerKind::Null, LayerKind::Text, LayerKind::Light, LayerKind::Camera, LayerKind::StopMotion, LayerKind::Collection, LayerKind::Precomp, LayerKind::Audio, LayerKind::TimeCode, LayerKind::Video].into_iter().enumerate() {
         let mut l = Layer::new(format!("Capa {k:?}"));
         l.kind = k;
         if k == LayerKind::Audio {
-            l.audio = Some(crate::model::AudioRef { path: "C:/no/existe/voz.wav".into(), rel: Some("audio/voz.wav".into()), name: "voz".into(), offset: 0.75, params: crate::model::AudioParams { gain_db: -4.5, pan: 0.3, eq_lo: 2.0, reverb: 0.2, ..Default::default() } });
+            l.audio = Some(crate::model::AudioRef { path: "C:/no/existe/voz.wav".into(), rel: Some("audio/voz.wav".into()), name: "voz".into(), offset: 0.75, params: crate::model::AudioParams { gain_db: -4.5, pan: 0.3, eq_lo: 2.0, reverb: 0.2, ..Default::default() }, video_key: None, picked: false, source: None });
             l.tracks.set(crate::tracks::Prop::Gain, 5, [-10.0, 0.0], crate::model::Interp::Linear);
             l.tracks.set(crate::tracks::Prop::Mute, 9, [1.0, 0.0], crate::model::Interp::Step);
+        }
+        if k == LayerKind::Video {
+            l.video = Some(crate::model::VideoRef { path: "C:/no/existe/toma.mp4".into(), name: "toma".into(), key: "0123456789abcdef0123456789abcdef".into(), rate: 24.0, base_fps: 24, frames: 12, start: 2, ..Default::default() });
         }
         if k == LayerKind::TimeCode {
             l.tc = Some(crate::model::TimeCodeParams { show_total: true, offset_frames: 86400, ..Default::default() });
@@ -241,7 +244,7 @@ fn old_projects_keep_their_details_and_render() {
     assert_eq!(p.range, Some((2, 18)));
     let kinds: Vec<LayerKind> = p.layers.iter().map(|l| l.kind).collect();
     // Las capas Stop Motion, las colecciones y las precomposiciones no existían en 0.1.0: el resto de clases sí están.
-    for k in LayerKind::ALL.into_iter().filter(|k| !matches!(k, LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio | LayerKind::TimeCode)) {
+    for k in LayerKind::ALL.into_iter().filter(|k| !matches!(k, LayerKind::StopMotion | LayerKind::Collection | LayerKind::Precomp | LayerKind::Audio | LayerKind::Video | LayerKind::TimeCode)) {
         assert!(kinds.contains(&k), "falta una capa {k:?} del proyecto viejo");
     }
     assert!(p.layers.iter().all(|l| l.stopmotion.is_none()), "un proyecto viejo no trae secuencias Stop Motion");
@@ -1094,4 +1097,68 @@ fn el_animatic_muestra_cada_plano_en_su_tiempo_y_el_fundido_cruza_los_dos() {
     assert!((at(18) - 160).abs() <= 2, "a mitad del fundido se mezclan: {}", at(18));
     assert_eq!(at(30), 220, "después, solo el segundo plano");
     assert_eq!(at(47), 220);
+}
+
+/// De punta a punta con un video sintético: importar, ver los cuadros que tocan al exportar, el sonido en el MP4, guardar y
+/// abrir, y negarse a exportar si falta la caché.
+#[test]
+fn an_imported_video_is_exported_with_its_picture_and_sound() {
+    use crate::media::{self, Options};
+    let Some((ffmpeg, ffprobe)) = media::tests::tools() else { return };
+    let dir = temp_dir("video");
+    let src = dir.join("rojo azul.mp4");
+    media::tests::make_video(&ffmpeg, &src, 30, true);
+    let root = media::cache_root().unwrap();
+    let info = media::probe(&ffprobe, &src).unwrap();
+    let opt = Options { per_frame: false, base_fps: 24 };
+    let done = media::extract(&ffmpeg, &root, &src, &info, opt, &render::Progress::default()).unwrap();
+    let huella = done.key.clone();
+    let mut p = Project::blank(320, 180, 24, 10);
+    p.insert_video(0, 0, crate::model::VideoRef { path: src.to_string_lossy().into_owned(), name: "toma".into(), key: huella.clone(), rate: opt.rate(&info), base_fps: 24, frames: done.frames, audio: done.audio, ..Default::default() });
+    assert_eq!((p.length, p.layers[0].out_f), (48, Some(47)));
+
+    let color = |p: &Project, f: u32| {
+        let png = dir.join("cuadro.png");
+        render::export_png_opts(p, f, 1.0, false, &png).unwrap();
+        image::open(&png).unwrap().to_rgb8().get_pixel(160, 90).0
+    };
+    let red = |c: [u8; 3]| c[0] > 220 && c[1] < 35 && c[2] < 35;
+    let blue = |c: [u8; 3]| c[2] > 220 && c[0] < 35 && c[1] < 35;
+    let (a, b) = (color(&p, 0), color(&p, 30));
+    assert!(red(a) && blue(b), "{a:?} {b:?}");
+    // Recortar un segundo: la capa empieza mostrando lo azul.
+    let mut cut = p.clone();
+    cut.layers[0].trim_in(24, 48, 24.0);
+    assert!(blue(color(&cut, 24)));
+    // Posición: movido fuera a la derecha, en el centro queda el fondo.
+    let mut moved = p.clone();
+    moved.layers[0].tracks.set_all(0, &XKey { x: 400.0, ..XKey::default() });
+    let c = color(&moved, 0);
+    assert!(!red(c) && !blue(c), "{c:?}");
+
+    // Guardar y abrir conserva las dos capas, y el sonido sale de la caché.
+    let back = save_and_open(&p, &dir, "video.ltoon");
+    assert_eq!(value(&back), value(&p));
+    let items = crate::audio::collect(&back);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, media::audio_path(&root, &huella));
+
+    let mut cache = crate::audio::Cache::default();
+    cache.load(&items[0].path).unwrap();
+    let wav = dir.join("mezcla.wav");
+    crate::audio::write_wav(&wav, 48_000, &crate::audio::mix(&items, &cache, 48_000, 0.0, 2.0)).unwrap();
+    let mp4 = dir.join("salida.mp4");
+    assert_eq!(render::export_video(&back, &ffmpeg, &mp4, 0, 47, 1.0, Some(&wav), None).unwrap(), 48);
+    let out = media::probe(&ffprobe, &mp4).unwrap();
+    assert!(out.has_audio && (out.duration - 2.0).abs() < 0.15, "{out:?}");
+    assert_eq!(media::missing_in_export(&back, 0, 47, true), None);
+
+    // Sin caché no se exporta, y se dice qué capa es.
+    std::fs::remove_file(root.join(&huella).join(media::frame_file(10))).unwrap();
+    assert_eq!(media::missing_in_export(&back, 0, 47, false).as_deref(), Some("toma"));
+    assert_eq!(media::missing_in_export(&back, 20, 47, false), None, "ese tramo está entero");
+    std::fs::remove_file(media::audio_path(&root, &huella)).unwrap();
+    assert_eq!(media::missing_in_export(&back, 20, 47, true).as_deref(), Some("toma (audio)"));
+    assert!(crate::audio::collect(&back).is_empty(), "sin WAV no se usa el original en su lugar");
+    finish(&dir);
 }

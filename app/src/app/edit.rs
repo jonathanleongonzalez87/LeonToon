@@ -200,6 +200,11 @@ impl LeonApp {
             self.import_audio();
             return;
         }
+        // Y una de video, eligiendo el video (llega con su capa de audio).
+        if kind == LayerKind::Video {
+            self.import_video();
+            return;
+        }
         self.checkpoint();
         self.lsel.clear();
         let name = self.unique_layer_name(kind.label());
@@ -311,6 +316,7 @@ impl LeonApp {
         let mut l = self.layer().clone();
         l.name = format!("{} copia", l.name);
         l.uid = 0; // la copia es otra capa: se le dará su propio identificador si hace falta
+        l.link = None;
         self.project.layers.insert(self.cl, l);
         self.say("Capa duplicada");
     }
@@ -324,6 +330,8 @@ impl LeonApp {
         self.lsel.clear();
         self.project.release_children(self.cl);
         self.project.release_members(self.cl);
+        // Su pareja se queda, ya suelta.
+        self.project.unlink(self.cl);
         let l = self.project.layers.remove(self.cl);
         self.cl = self.cl.min(self.project.layers.len() - 1);
         self.sel = None;
@@ -443,7 +451,7 @@ impl LeonApp {
     }
 
     pub(super) fn toggle_play(&mut self) {
-        if self.room_kind() == RoomKind::Story {
+        if self.story_time() {
             self.toggle_story_play();
             return;
         }
@@ -475,7 +483,7 @@ impl LeonApp {
     }
 
     pub(super) fn advance_playback(&mut self, ctx: &egui::Context) {
-        if self.room_kind() == RoomKind::Story {
+        if self.story_time() {
             self.advance_story(ctx);
             return;
         }
@@ -925,6 +933,10 @@ impl LeonApp {
     }
 
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // Mientras se importa un video no se cambia nada: las capas van donde se empezó.
+        if self.video.importing() {
+            return;
+        }
         // Proyectos soltados sobre la ventana
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(p) = dropped {

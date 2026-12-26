@@ -4,6 +4,7 @@
 
 use super::canvas::paint_thumb;
 use super::shell::{muted, panel_header, pill};
+use super::dialogui;
 use super::*;
 use crate::model::Panel;
 
@@ -448,7 +449,7 @@ impl LeonApp {
     pub(super) fn pdf_dialog_window(&mut self, ctx: &egui::Context) {
         let Some(mut title) = self.pdf_dialog.take() else { return };
         let (mut go, mut cancel) = (false, false);
-        egui::Window::new("Exportar storyboard a PDF").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        dialogui::window(ctx, "Exportar storyboard a PDF", None, |w| w, |ui| {
             ui.label("Título (sale en la cabecera de cada página):");
             let r = ui.add(egui::TextEdit::singleline(&mut title).desired_width(320.0));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -745,9 +746,9 @@ impl LeonApp {
         });
     }
 
-    /// El cuadro de la cabeza de reproducción: en la sala Storyboard el de la tira (segundos), en las demás el cuadro actual.
+    /// El cuadro de la cabeza de reproducción: con la tira del storyboard el suyo (segundos), en las demás el cuadro actual.
     pub(super) fn head_frame(&self) -> u32 {
-        if self.room_kind() == RoomKind::Story {
+        if self.story_time() {
             (self.sbt_t.max(0.0) * self.project.fps.max(1) as f32).floor() as u32
         } else {
             self.frame
@@ -759,25 +760,26 @@ impl LeonApp {
     fn apply_audio_edits(&mut self, mv: Option<(usize, i64)>, trim_in: Option<(usize, i64)>, trim_out: Option<(usize, i64)>) {
         let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
         let mut end = 0u32;
-        if let Some((li, f)) = mv {
-            if let Some(l) = self.project.layers.get_mut(li).filter(|l| l.kind == LayerKind::Audio && !l.locked) {
-                l.shift_time((f - l.in_f as i64).clamp(-(l.in_f as i64), 100_000) as i32);
-                end = end.max(l.out_frame(len) + 1);
-            }
+        let mut done = true;
+        let editable = |p: &Project, li: usize| p.layers.get(li).map_or(false, |l| l.kind == LayerKind::Audio && !l.locked);
+        if let Some((li, f)) = mv.filter(|&(li, _)| editable(&self.project, li)) {
+            let in_f = self.project.layers[li].in_f as i64;
+            done &= self.project.shift_layer(li, (f - in_f).clamp(-in_f, 100_000) as i32).is_some();
+            end = end.max(self.project.layers[li].out_frame(len) + 1);
         }
-        if let Some((li, f)) = trim_in {
-            if let Some(l) = self.project.layers.get_mut(li).filter(|l| l.kind == LayerKind::Audio && !l.locked) {
-                l.trim_in(f.max(0) as u32, len, fps);
-            }
+        if let Some((li, f)) = trim_in.filter(|&(li, _)| editable(&self.project, li)) {
+            done &= self.project.trim_layer_in(li, f.max(0) as u32);
         }
-        if let Some((li, f)) = trim_out {
-            let secs = self.project.layers.get(li).and_then(|l| l.audio.as_ref()).and_then(|a| a.resolve(self.project.base_dir.as_deref())).and_then(|p| self.audio.cache.get(&p).map(|e| e.clip.secs()));
-            if let Some(l) = self.project.layers.get_mut(li).filter(|l| l.kind == LayerKind::Audio && !l.locked) {
-                let max = secs.map_or(99_999, |s| crate::audio::max_out_frame(l.in_f, l.audio.as_ref().map_or(0.0, |a| a.offset), s, fps));
-                let o = (f.max(0) as u32).clamp(l.in_f, max.min(99_999));
-                l.out_f = Some(o);
-                end = end.max(o + 1);
-            }
+        if let Some((li, f)) = trim_out.filter(|&(li, _)| editable(&self.project, li)) {
+            let l = &self.project.layers[li];
+            let secs = l.audio.as_ref().and_then(|a| a.resolve(self.project.base_dir.as_deref())).and_then(|p| self.audio.cache.get(&p).map(|e| e.clip.secs()));
+            let max = secs.map_or(99_999, |s| crate::audio::max_out_frame(l.in_f, l.audio.as_ref().map_or(0.0, |a| a.offset), s, fps));
+            let o = (f.max(0) as u32).clamp(l.in_f, max.min(99_999));
+            done &= self.project.trim_layer_out(li, Some(o));
+            end = end.max(self.project.layers[li].out_frame(100_000) + 1);
+        }
+        if !done {
+            self.say(LINK_LOCKED);
         }
         if end > self.project.length {
             self.project.length = end.min(100_000);
@@ -789,7 +791,7 @@ impl LeonApp {
         let at = self.head_frame();
         let len = self.project.length;
         let under = |l: &crate::model::Layer| l.kind == LayerKind::Audio && !l.locked && at > l.in_f && at <= l.out_frame(len);
-        let mut targets: Vec<usize> = match self.project.layers.get(self.cl) {
+        let targets: Vec<usize> = match self.project.layers.get(self.cl) {
             Some(l) if under(l) => vec![self.cl],
             _ => self.project.layers.iter().enumerate().filter(|(_, l)| under(l)).map(|(i, _)| i).collect(),
         };
@@ -797,14 +799,17 @@ impl LeonApp {
             self.say("Para dividir el audio, pon la cabeza de reproducción dentro de su barra (clic en la regla)");
             return;
         }
-        targets.sort_unstable();
+        if targets.iter().all(|&li| self.project.link_blocked(li)) {
+            self.say(LINK_LOCKED);
+            return;
+        }
         self.checkpoint();
         self.lsel.clear();
-        for &li in targets.iter().rev() {
-            self.project.split_layer(li, at);
-        }
-        if targets.len() == 1 {
-            self.cl = targets[0];
+        let single = (targets.len() == 1).then(|| targets[0]);
+        for (from, second) in self.project.split_layers(&targets, at) {
+            if single == Some(from) {
+                self.cl = second;
+            }
         }
         self.say(format!("Audio dividido en el cuadro {}", at + 1));
     }

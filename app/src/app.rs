@@ -3,9 +3,11 @@
 mod catalog;
 mod canvas;
 mod dialogs;
+mod dialogui;
 mod commands;
 mod edit;
 mod icons;
+mod toolicons;
 mod palette;
 mod panels;
 mod rooms;
@@ -42,6 +44,7 @@ mod slots;
 mod smroom;
 mod smui;
 mod smview;
+mod videoui;
 mod hud;
 mod view3d;
 mod viewrot;
@@ -50,6 +53,8 @@ mod timeline;
 mod zoomfit;
 
 pub use safety::install_panic_hook;
+#[cfg(not(test))]
+pub(crate) use safety::log_line;
 
 use crate::model::{Drawing, Interp, Layer, LayerKind, Project, Rgba, ShapeKind, Stroke, XKey};
 use crate::tracks::Prop;
@@ -60,6 +65,7 @@ use eframe::egui::{
 };
 use catalog::*;
 use icons::*;
+use toolicons::draw_tool_icon;
 use std::path::{Path, PathBuf};
 
 // ---------- Colores de la interfaz (prototipo de interfaz v0.3 de LeonToon) ----------
@@ -179,6 +185,9 @@ enum Pending {
     Quit,
 }
 
+/// Cuando un video y su audio van enlazados y uno de los dos está bloqueado.
+const LINK_LOCKED: &str = "El video y su audio están enlazados y uno está bloqueado: desbloquéalo o sepáralos";
+
 struct Shot {
     path: PathBuf,
     frames: u32,
@@ -195,6 +204,9 @@ struct Meta {
     sb: Vec<[String; 6]>,
     durs: Vec<u32>,
     range: Option<(u32, u32)>,
+    video_starts: Vec<Option<u32>>,
+    /// El recorte del principio de cada sonido (en bits: se compara tal cual).
+    audio_offsets: Vec<Option<u32>>,
 }
 
 fn meta_of(p: &Project) -> Meta {
@@ -203,6 +215,8 @@ fn meta_of(p: &Project) -> Meta {
         bg: p.background,
         palettes: p.palettes.clone(),
         layers: p.layers.iter().map(|l| (l.name.clone(), l.visible, l.locked, l.opacity, l.tracks.clone(), (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion))).collect(),
+        video_starts: p.layers.iter().map(|l| l.video.as_ref().map(|v| v.start)).collect(),
+        audio_offsets: p.layers.iter().map(|l| l.audio.as_ref().map(|a| a.offset.to_bits())).collect(),
         sb: p
             .storyboard
             .iter()
@@ -225,6 +239,16 @@ fn apply_meta(p: &mut Project, m: &Meta) {
         l.opacity = *o;
         l.tracks = x.clone();
         (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion) = *bar;
+    }
+    for (l, start) in p.layers.iter_mut().zip(&m.video_starts) {
+        if let (Some(v), Some(s)) = (l.video.as_mut(), start) {
+            v.start = *s;
+        }
+    }
+    for (l, offset) in p.layers.iter_mut().zip(&m.audio_offsets) {
+        if let (Some(a), Some(o)) = (l.audio.as_mut(), offset) {
+            a.offset = f32::from_bits(*o);
+        }
     }
     for ((s, t), d) in p.storyboard.iter_mut().zip(&m.sb).zip(&m.durs) {
         [s.title, s.action, s.dialogue, s.camera, s.trans, s.notes] = t.clone();
@@ -249,6 +273,8 @@ pub struct LeonApp {
     redo: Vec<Project>,
     meta_skip: bool,
     last_meta_change: u64,
+    /// Ya se guardó un paso de Deshacer con el botón del ratón apretado.
+    press_recorded: bool,
     frame_no: u64,
 
     /// Pestaña de sala activa (índice en project.rooms).
@@ -419,6 +445,7 @@ pub struct LeonApp {
     audio: crate::audio::State,
     /// La exportación en marcha o el resultado de la última (barra de avance y mensaje del panel de exportación).
     export: exportjob::ExportState,
+    video: videoui::State,
     /// Rueda acumulada para dar un paso de zoom por muesca.
     wheel_acc: f32,
 
@@ -501,6 +528,9 @@ impl LeonApp {
         setup_style(&cc.egui_ctx);
         start::init_iso(&cc.egui_ctx);
         let safety = safety::Safety::start(screenshot.is_none());
+        if screenshot.is_none() {
+            videoui::purge_old_trash();
+        }
         let mut project = Project::demo();
         project.room_set = "trad".into();
         project.rooms = start::tabs_for_set("trad");
@@ -710,6 +740,11 @@ impl LeonApp {
                 project.layers.insert(0, l);
             }
         }
+        // Para capturas: LEONTOON_TIPO=<id de conjunto de salas> cambia el tipo de trabajo del proyecto de arranque.
+        if let Ok(id) = std::env::var("LEONTOON_TIPO") {
+            project.room_set = room_set(&id).id.into();
+            project.rooms = start::tabs_for_set(&id);
+        }
         // Para pruebas y capturas: LEONTOON_SALA=<nombre de sala> abre esa sala.
         let room_idx = std::env::var("LEONTOON_SALA")
             .ok()
@@ -731,6 +766,7 @@ impl LeonApp {
             redo: Vec::new(),
             meta_skip: false,
             last_meta_change: 0,
+            press_recorded: false,
             frame_no: 0,
             room_idx,
             stage,
@@ -851,6 +887,7 @@ impl LeonApp {
             sbt_vz: 1.0,
             audio: Default::default(),
             export: Default::default(),
+            video: Default::default(),
             wheel_acc: 0.0,
             sb_sel: 0,
             sb_zoom: 260.0,
@@ -1028,6 +1065,13 @@ impl LeonApp {
             let k = |p: [f32; 2], o: [f32; 2]| Node { p, hin: [2.0 * p[0] - o[0], 2.0 * p[1] - o[1]], hout: o, pr: 1.0, smooth: true };
             app.pen_path = Some(penui::PenPath { nodes: vec![k([300.0, 400.0], [350.0, 330.0]), k([520.0, 380.0], [570.0, 450.0]), Node::corner([720.0, 330.0]), k([860.0, 420.0], [900.0, 480.0])], owner: (app.cl, app.frame) });
         }
+        // Capturas: LEONTOON_DIALOGO=nuevo|sin-guardar|guia abre esa ventana.
+        match std::env::var("LEONTOON_DIALOGO").as_deref() {
+            Ok("nuevo") => app.show_new = true,
+            Ok("sin-guardar") => app.pending = Some(Pending::New),
+            Ok("guia") => app.show_help = true,
+            _ => {}
+        }
         if let Ok(p) = std::env::var("LEONTOON_ABR") {
             app.abr_screenshot_demo(std::path::Path::new(&p));
         }
@@ -1149,8 +1193,16 @@ impl LeonApp {
         self.finish_gesture();
         self.playing = false;
         self.room_idx = i;
-        let def = self.room_kind().def();
+        let set = self.set_id();
+        let def = self.room_kind().def_in(set);
         self.xs_horizontal = def.tl_horizontal;
+        // La tira del storyboard no sigue sonando fuera de su sala.
+        self.story_playing = false;
+        // Animación en bruto (tradicional): papel cebolla a la vista y la prueba en bucle.
+        if set == "trad" && self.room_kind() == RoomKind::Animacion {
+            self.onion = true;
+            self.loop_play = true;
+        }
         self.hud_pop = std::env::var("LEONTOON_POP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if let Some(t) = def.tool {
             self.obj_mode = false;
@@ -1224,6 +1276,7 @@ impl LeonApp {
         // Las secuencias Stop Motion guardan su carpeta relativa a la del proyecto: se recalcula al guardar en otro sitio.
         let pdir = p.parent().map(|d| d.to_path_buf());
         for l in &mut self.project.layers {
+            l.refresh_video_paths(pdir.as_deref());
             if let Some(r) = l.stopmotion.as_mut() {
                 r.refresh_paths(pdir.as_deref());
             }
@@ -1299,6 +1352,7 @@ impl LeonApp {
         }
         self.set_room_idx(0);
         self.stage = start::Stage::Work;
+        self.video_after_load();
     }
 
     fn perform(&mut self, ctx: &egui::Context, a: Pending) {
@@ -1390,6 +1444,29 @@ impl eframe::App for LeonApp {
 }
 
 impl LeonApp {
+    /// Los cambios hechos en los paneles (nombre, opacidad, barras, claves, notas…) también se pueden deshacer. Un gesto del
+    /// ratón es un solo paso: si ya se guardó uno desde que se apretó el botón, no se guarda otro.
+    fn track_meta(&mut self, ctx: &egui::Context, before: &Meta) {
+        let (down, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
+        if !down && !released {
+            self.press_recorded = false;
+        }
+        if self.meta_skip {
+            self.press_recorded |= down;
+            return;
+        }
+        if meta_of(&self.project) != *before {
+            if !self.press_recorded && self.last_meta_change + 1 != self.frame_no {
+                let mut snap = self.project.clone();
+                apply_meta(&mut snap, before);
+                self.push_undo(snap);
+            }
+            self.press_recorded |= down;
+            self.last_meta_change = self.frame_no;
+            self.dirty = true;
+        }
+    }
+
     fn update_inner(&mut self, ctx: &egui::Context) {
         self.frame_no += 1;
         self.now = ctx.input(|i| i.time);
@@ -1419,19 +1496,7 @@ impl LeonApp {
         canvas::prune_raster_tex(ctx.cumulative_pass_nr());
         self.sync_brush_to_project();
 
-        // Los cambios hechos en los paneles (nombre, opacidad, claves, notas…) también se pueden deshacer.
-        if !self.meta_skip {
-            let now_meta = meta_of(&self.project);
-            if now_meta != meta_before {
-                if self.last_meta_change + 1 != self.frame_no {
-                    let mut snap = self.project.clone();
-                    apply_meta(&mut snap, &meta_before);
-                    self.push_undo(snap);
-                }
-                self.last_meta_change = self.frame_no;
-                self.dirty = true;
-            }
-        }
+        self.track_meta(ctx, &meta_before);
         self.project.length = self.project.length.max(1);
         self.project.fps = self.project.fps.max(1);
         self.frame = self.frame.min(self.project.length - 1);
@@ -1444,6 +1509,20 @@ impl LeonApp {
 
 #[cfg(test)]
 mod tests {
+    /// Recortar un sonido desde un panel se deshace entero: también desde dónde suena.
+    #[test]
+    fn the_start_of_a_sound_is_part_of_what_undo_restores() {
+        let mut p = crate::model::Project::demo();
+        let mut l = crate::model::Layer::new("audio");
+        l.kind = crate::model::LayerKind::Audio;
+        l.audio = Some(Default::default());
+        p.layers.insert(0, l);
+        let before = super::meta_of(&p);
+        p.trim_layer_in(0, 12);
+        assert!(super::meta_of(&p) != before);
+        super::apply_meta(&mut p, &before);
+        assert_eq!((p.layers[0].in_f, p.layers[0].audio.as_ref().unwrap().offset), (0, 0.0));
+    }
     /// Cambiar el papel cebolla de una capa cuenta como un ajuste que Deshacer puede devolver.
     #[test]
     fn the_layer_onion_switch_is_part_of_what_undo_restores() {

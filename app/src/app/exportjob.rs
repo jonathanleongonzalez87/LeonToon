@@ -68,6 +68,11 @@ fn run(kind: ExportKind, root: &Project, a: u32, b: u32, scale: f32, transparent
     let fps = root.fps.max(1) as f32;
     let frames = b.saturating_sub(a) + 1;
     // El archivo (o la carpeta) que sale y lo que se cuenta al terminar.
+    let sound = matches!(kind, ExportKind::Mp4 { .. });
+    let last = if matches!(kind, ExportKind::Png { .. }) { a } else { b };
+    if let Some(name) = crate::media::missing_in_export(root, a, last, sound) {
+        return Outcome { ok: false, title: "No se pudo exportar".into(), detail: format!("Faltan cuadros o sonido del video de la capa «{name}». Vuelve a abrir el proyecto con el video original disponible, o importa el video otra vez."), path: None };
+    }
     let (target, result): (PathBuf, Result<(String, String), String>) = match kind {
         ExportKind::Png { path } => {
             progress.set_phase("Dibujando el fotograma");
@@ -129,7 +134,7 @@ fn run(kind: ExportKind, root: &Project, a: u32, b: u32, scale: f32, transparent
 }
 
 /// Abre el archivo con el programa por defecto, o la carpeta (seleccionando el archivo) en el explorador.
-fn open_path(p: &Path, reveal: bool) {
+pub(super) fn open_path(p: &Path, reveal: bool) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -160,6 +165,11 @@ impl LeonApp {
     /// Empieza una exportación en segundo plano de los cuadros `a` a `b` (desde 0) de la composición principal.
     pub(super) fn start_export(&mut self, kind: ExportKind, a: u32, b: u32, scale: f32, transparent: bool) {
         if matches!(self.export, ExportState::Running(_)) {
+            return;
+        }
+        if let Some(name) = self.video.preparing() {
+            let detail = format!("Todavía se está preparando el video de «{name}»: espera a que termine y vuelve a exportar.");
+            self.finish_export(false, "Todavía no se puede exportar", detail, None);
             return;
         }
         let root = self.project.root_clone();

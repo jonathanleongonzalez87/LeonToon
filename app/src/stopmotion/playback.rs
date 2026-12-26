@@ -151,6 +151,12 @@ impl Loader {
     }
 }
 
+impl Default for Loader {
+    fn default() -> Self {
+        Loader::new()
+    }
+}
+
 impl Drop for Loader {
     fn drop(&mut self) {
         // Al soltar el emisor, el hilo termina al vaciar la cola.
@@ -190,7 +196,7 @@ impl std::fmt::Debug for SmCache {
 }
 
 /// Fotos descodificadas que se conservan para exportar (con varios cuadros seguidos suelen repetirse).
-const KEEP_PHOTOS: usize = 6;
+const KEEP_PHOTOS: usize = 12;
 
 fn stamp(dir: &Path) -> Option<(u128, u64)> {
     let m = std::fs::metadata(dir.join(SEQUENCE_FILE)).ok()?;
@@ -225,7 +231,13 @@ impl SmCache {
 
     /// El original descodificado y reducido a `max_side` como mucho (para exportar sin leer una foto enorme por cada cuadro).
     pub fn photo(&self, folder: &SeqFolder, s: &SourceFrame, max_side: u32) -> Option<Arc<Photo>> {
-        let key = (folder.seq.id.clone(), s.id.clone(), max_side);
+        self.photo_file(&folder.seq.id, &folder.dir, &s.file, max_side)
+    }
+
+    /// Una imagen de una carpeta (la foto de una secuencia o el cuadro de un video), descodificada y reducida. `id` identifica
+    /// la carpeta en la caché.
+    pub fn photo_file(&self, id: &str, dir: &Path, file: &str, max_side: u32) -> Option<Arc<Photo>> {
+        let key = (id.to_string(), file.to_string(), max_side);
         if let Ok(mut g) = self.0.lock() {
             if let Some(i) = g.photos.iter().position(|(k, _)| *k == key) {
                 let hit = g.photos.remove(i);
@@ -235,7 +247,7 @@ impl SmCache {
             }
         }
         // La lectura se hace sin tener el candado cogido.
-        let bytes = std::fs::read(folder.dir.join(&s.file)).ok()?;
+        let bytes = std::fs::read(dir.join(file)).ok()?;
         let img = shrink(image::load_from_memory(&bytes).ok()?, max_side.max(16));
         let rgba = img.to_rgba8();
         let mut pixmap = tiny_skia::Pixmap::new(rgba.width(), rgba.height())?;
@@ -244,6 +256,8 @@ impl SmCache {
         }
         let photo = Arc::new(Photo { pixmap });
         if let Ok(mut g) = self.0.lock() {
+            // Otro hilo (la precarga) pudo leerla a la vez: que no ocupe dos sitios.
+            g.photos.retain(|(k, _)| *k != key);
             g.photos.push((key, photo.clone()));
             while g.photos.len() > KEEP_PHOTOS {
                 g.photos.remove(0);

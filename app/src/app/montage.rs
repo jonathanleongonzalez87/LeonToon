@@ -42,7 +42,7 @@ pub(super) enum Reveal {
 
 /// Estado de la línea de tiempo de montaje (no se guarda en el proyecto).
 pub(super) struct MtState {
-    open: Vec<bool>,
+    pub(super) open: Vec<bool>,
     pub reveal: Option<Reveal>,
     /// Columnas visibles: 0 = interruptores y modos, 1 = solo interruptores, 2 = solo modos.
     cols: u8,
@@ -303,7 +303,7 @@ impl LeonApp {
     /// Ctrl + Mayús + D (como en el software profesional de motion graphics): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté,
     /// mientras la sala tenga la línea de tiempo de montaje y no se esté escribiendo en un campo. No activa la cuchilla.
     pub(super) fn mt_split_key(&mut self, ctx: &egui::Context) -> bool {
-        if self.slot_editor(Slot::Time) != Editor::Montage || self.room_kind().slots().iter().all(|s| *s != Slot::Time) || ctx.wants_keyboard_input() {
+        if self.slot_editor(Slot::Time) != Editor::Montage || !self.has_slot(Slot::Time) || ctx.wants_keyboard_input() {
             return false;
         }
         use egui::{Key, Modifiers};
@@ -317,7 +317,7 @@ impl LeonApp {
     /// Teclas de la línea de tiempo de montaje, con el puntero encima: A, P, S, R y T muestran esa propiedad (Mayús suma),
     /// U las animadas y F4 alterna las columnas. Devuelve true si se usó alguna.
     pub(super) fn mt_keys(&mut self, ctx: &egui::Context) -> bool {
-        if self.hover_area != 2 || self.slot_editor(Slot::Time) != Editor::Montage || self.room_kind().slots().iter().all(|s| *s != Slot::Time) {
+        if self.hover_area != 2 || self.slot_editor(Slot::Time) != Editor::Montage || !self.has_slot(Slot::Time) {
             return false;
         }
         use egui::{Key, Modifiers};
@@ -366,15 +366,19 @@ impl LeonApp {
             self.say("Para cortar, el cuadro tiene que estar dentro de la barra de la capa");
             return;
         }
+        if targets.iter().all(|&li| self.project.link_blocked(li)) {
+            self.say(LINK_LOCKED);
+            return;
+        }
         self.checkpoint();
         self.lsel.clear();
+        let done = self.project.split_layers(&targets, at);
         let mut cl = self.cl;
-        for &li in targets.iter().rev() {
-            if self.project.split_layer(li, at).is_some() {
-                self.mt.open.insert(li.min(self.mt.open.len()), false);
-                if li < cl {
-                    cl += 1;
-                }
+        // De arriba abajo: cada segunda mitad entra en su sitio y empuja a las de debajo.
+        for &(from, second) in &done {
+            self.mt.open.insert(second.min(self.mt.open.len()), false);
+            if from < self.cl {
+                cl += 1;
             }
         }
         self.cl = cl;
@@ -1279,19 +1283,22 @@ impl LeonApp {
                 }
             }
             Act::BarIn(li, f) => {
-                let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
-                self.project.layers[li].trim_in(f, len, fps);
+                if !self.project.trim_layer_in(li, f) {
+                    self.say(LINK_LOCKED);
+                }
             }
             Act::BarOut(li, f) => {
-                let len = self.project.length;
-                let last = len.saturating_sub(1);
-                let l = &mut self.project.layers[li];
-                let o = f.clamp(l.in_f, last);
-                l.out_f = if o >= last { None } else { Some(o) };
+                let last = self.project.length.saturating_sub(1);
+                let o = f.clamp(self.project.layers[li].in_f, last);
+                if !self.project.trim_layer_out(li, if o >= last { None } else { Some(o) }) {
+                    self.say(LINK_LOCKED);
+                }
             }
             Act::Split(li, f) => self.mt_split(f, Some(li)),
             Act::BarShift(li, d) => {
-                self.project.layers[li].shift_time(d);
+                if self.project.shift_layer(li, d).is_none() {
+                    self.say(LINK_LOCKED);
+                }
             }
             Act::Enter(li) => {
                 self.cl = li.min(n.saturating_sub(1));

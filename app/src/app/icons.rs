@@ -144,7 +144,8 @@ pub(super) fn tool_button(
     let fg = if selected {
         ACCENT_INK
     } else if pending {
-        with_alpha(tint, 0.35)
+        // Apagado pero opaco: las puntas del icono se solapan con la línea.
+        lerp_opaque(BG2, tint, 0.4)
     } else if resp.hovered() {
         lighten(tint, 0.25)
     } else {
@@ -153,6 +154,12 @@ pub(super) fn tool_button(
     // El icono crece con el botón (barra de herramientas más ancha).
     draw(p, Rect::from_center_size(rect.center(), Vec2::splat((size.y * 0.58).max(18.0))), fg);
     resp.on_hover_text(tip)
+}
+
+/// Mezcla opaca de dos colores.
+fn lerp_opaque(a: Color32, b: Color32, k: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
 /// Aclara un color mezclándolo con blanco.
@@ -343,104 +350,6 @@ pub(super) fn draw_lock(p: &egui::Painter, r: Rect, on: bool, hover: bool) {
         })
         .collect();
     p.add(Shape::line(arc, stk(1.4, c)));
-}
-
-pub(super) fn draw_tool_icon(t: Tool, p: &egui::Painter, r: Rect, c: Color32) {
-    let s = |x: f32, y: f32| Pos2::new(r.min.x + x * r.width(), r.min.y + y * r.height());
-    let st = stk(1.8, c);
-    // Los cuerpos llevan un relleno suave del mismo color para que el icono tenga presencia (solo en formas convexas).
-    let soft = c.gamma_multiply(0.30);
-    let poly = |pts: Vec<Pos2>| {
-        p.add(Shape::convex_polygon(pts.clone(), soft, EStroke::NONE));
-        p.add(Shape::closed_line(pts, st));
-    };
-    match t {
-        Tool::Select => {
-            // La flecha es cóncava: se rellena como dos triángulos.
-            let (a, b, m, d) = (s(0.2, 0.1), s(0.78, 0.42), s(0.52, 0.52), s(0.42, 0.78));
-            p.add(Shape::convex_polygon(vec![a, b, m], soft, EStroke::NONE));
-            p.add(Shape::convex_polygon(vec![a, m, d], soft, EStroke::NONE));
-            p.add(Shape::closed_line(vec![a, b, m, d], st));
-        }
-        Tool::RotateObj | Tool::RotateView => {
-            let ctr = r.center();
-            let pts: Vec<Pos2> = (0..=20).map(|i| { let a = 0.6 + i as f32 / 20.0 * 4.6; ctr + Vec2::new(a.cos(), a.sin()) * r.width() * 0.38 }).collect();
-            let end = *pts.last().unwrap();
-            p.add(Shape::line(pts, st));
-            tri(p, end + Vec2::new(-1.0, -5.0), end + Vec2::new(5.0, 0.0), end + Vec2::new(-1.0, 4.0), c);
-            if t == Tool::RotateObj {
-                p.circle_filled(ctr, 2.2, c);
-            }
-        }
-        Tool::Anchor => {
-            p.circle_filled(r.center(), r.width() * 0.2, soft);
-            p.circle_stroke(r.center(), r.width() * 0.2, st);
-            p.line_segment([s(0.5, 0.05), s(0.5, 0.32)], st);
-            p.line_segment([s(0.5, 0.68), s(0.5, 0.95)], st);
-            p.line_segment([s(0.05, 0.5), s(0.32, 0.5)], st);
-            p.line_segment([s(0.68, 0.5), s(0.95, 0.5)], st);
-        }
-        Tool::Camera => {
-            let body = Rect::from_min_max(s(0.05, 0.28), s(0.65, 0.72));
-            p.rect_filled(body, 2.0, soft);
-            p.rect_stroke(body, 2.0, st, EStrokeKind::Middle);
-            poly(vec![s(0.65, 0.45), s(0.95, 0.28), s(0.95, 0.72), s(0.65, 0.55)]);
-        }
-        Tool::Brush => {
-            poly(vec![s(0.75, 0.1), s(0.9, 0.25), s(0.48, 0.65), s(0.35, 0.52)]);
-            p.add(Shape::line(vec![s(0.35, 0.55), s(0.2, 0.62), s(0.18, 0.8), s(0.08, 0.92), s(0.3, 0.9), s(0.45, 0.68)], st));
-        }
-        Tool::Vector => {
-            poly(vec![s(0.62, 0.12), s(0.88, 0.38), s(0.35, 0.9), s(0.1, 0.9), s(0.1, 0.65)]);
-            p.line_segment([s(0.52, 0.22), s(0.78, 0.48)], st);
-        }
-        Tool::Pen => {
-            poly(vec![s(0.5, 0.08), s(0.28, 0.5), s(0.5, 0.92), s(0.72, 0.5)]);
-            p.line_segment([s(0.5, 0.08), s(0.5, 0.45)], st);
-            p.circle_filled(s(0.5, 0.52), 2.0, c);
-        }
-        Tool::Text => {
-            p.line_segment([s(0.2, 0.15), s(0.8, 0.15)], stk(2.2, c));
-            p.line_segment([s(0.5, 0.15), s(0.5, 0.88)], stk(2.2, c));
-            p.line_segment([s(0.36, 0.88), s(0.64, 0.88)], stk(2.2, c));
-        }
-        Tool::Shape => {
-            let sq = Rect::from_min_max(s(0.08, 0.42), s(0.5, 0.88));
-            p.rect_filled(sq, 1.0, soft);
-            p.rect_stroke(sq, 1.0, st, EStrokeKind::Middle);
-            p.circle_filled(s(0.65, 0.35), r.width() * 0.22, soft);
-            p.circle_stroke(s(0.65, 0.35), r.width() * 0.22, st);
-        }
-        Tool::Eraser => {
-            poly(vec![s(0.2, 0.62), s(0.55, 0.25), s(0.85, 0.52), s(0.52, 0.85), s(0.35, 0.85)]);
-            p.line_segment([s(0.3, 0.88), s(0.9, 0.88)], st);
-        }
-        Tool::Fill => {
-            poly(vec![s(0.25, 0.45), s(0.5, 0.2), s(0.8, 0.5), s(0.55, 0.75)]);
-            p.line_segment([s(0.1, 0.92), s(0.9, 0.92)], st);
-            p.circle_filled(s(0.85, 0.72), r.width() * 0.09, c);
-        }
-        Tool::Picker => {
-            p.line_segment([s(0.15, 0.85), s(0.62, 0.38)], stk(2.2, c));
-            p.circle_filled(s(0.75, 0.25), r.width() * 0.13, soft);
-            p.circle_stroke(s(0.75, 0.25), r.width() * 0.13, st);
-            p.line_segment([s(0.55, 0.28), s(0.72, 0.45)], st);
-        }
-        Tool::Hand => {
-            for (i, h) in [0.25f32, 0.12, 0.16, 0.3].iter().enumerate() {
-                let x = 0.3 + i as f32 * 0.14;
-                p.line_segment([s(x, *h), s(x, 0.6)], st);
-            }
-            p.add(Shape::line(vec![s(0.26, 0.6), s(0.12, 0.5), s(0.22, 0.75), s(0.42, 0.92), s(0.65, 0.92), s(0.74, 0.7), s(0.72, 0.4)], st));
-        }
-        Tool::Zoom => {
-            p.circle_filled(s(0.42, 0.42), r.width() * 0.28, soft);
-            p.circle_stroke(s(0.42, 0.42), r.width() * 0.28, st);
-            p.line_segment([s(0.63, 0.63), s(0.92, 0.92)], stk(2.4, c));
-            p.line_segment([s(0.3, 0.42), s(0.54, 0.42)], st);
-            p.line_segment([s(0.42, 0.3), s(0.42, 0.54)], st);
-        }
-    }
 }
 
 /// Color de cada grupo de editores (de la paleta): azul los visores, dorado el tiempo, verde los datos, lila la

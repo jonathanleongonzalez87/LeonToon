@@ -613,9 +613,14 @@ impl LeonApp {
         }
     }
 
+    /// ¿Se ve la tira de fotos? En la sala Stop Motion, o abajo en las salas que la traen (tipo Stop Motion).
+    fn sm_strip_room(&self) -> bool {
+        self.room_kind() == RoomKind::StopMotion || (self.has_slot(Slot::Time) && self.slot_editor(Slot::Time) == Editor::SmStrip)
+    }
+
     /// Deshace o rehace en la secuencia. Devuelve false si no había nada que deshacer ahí.
     pub(super) fn sm_history(&mut self, undo: bool) -> bool {
-        if self.room_kind() != RoomKind::StopMotion || !(self.sm_ui.over_panel || self.sm_ui.last_was_seq) {
+        if !self.sm_strip_room() || !(self.sm_ui.over_panel || self.sm_ui.last_was_seq) {
             return false;
         }
         let Some(li) = self.sm_room_layer() else { return false };
@@ -797,7 +802,7 @@ impl LeonApp {
     /// Atajos de la sala: solo valen con el puntero sobre su panel, así que no chocan con los de las demás salas.
     /// Devuelve true si se usó alguno.
     pub(super) fn sm_room_keys(&mut self, ctx: &egui::Context) -> bool {
-        if self.room_kind() != RoomKind::StopMotion || !self.sm_ui.over_panel {
+        if !self.sm_strip_room() || !self.sm_ui.over_panel {
             return false;
         }
         let Some(li) = self.sm_room_layer() else { return false };

@@ -1,5 +1,7 @@
 //! Importar y exportar pinceles `.abr`: ventanas con el resumen y con todo lo que no se conserva.
 
+use super::shell::pill;
+use super::dialogui;
 use super::*;
 use crate::abr::{self, AbrFile};
 use crate::brush::Gray;
@@ -216,7 +218,7 @@ impl LeonApp {
         if let Some(ui) = &mut self.abr_import {
             let mut go = false;
             let mut cancel = false;
-            egui::Window::new("Importar pinceles .abr").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui_| {
+            dialogui::window(ctx, "Importar pinceles .abr", None, |w| w, |ui_| {
                 ui_.set_width(420.0);
                 let a = &ui.abr;
                 ui_.label(RichText::new(format!("{} · ABR versión {}.{}", ui.file_name, a.version.0, a.version.1)).color(MU));
@@ -242,10 +244,10 @@ impl LeonApp {
                     ui_.add(egui::TextEdit::singleline(&mut ui.category).desired_width(240.0));
                 });
                 ui_.horizontal(|ui_| {
-                    if ui_.add_enabled(!a.brushes.is_empty(), egui::Button::new(format!("Importar {} pinceles", a.brushes.len()))).clicked() {
+                    if ui_.add_enabled_ui(!a.brushes.is_empty(), |ui_| pill(ui_, &format!("Importar {} pinceles", a.brushes.len()), true)).inner.clicked() {
                         go = true;
                     }
-                    if ui_.button("Cancelar").clicked() {
+                    if pill(ui_, "Cancelar", false).clicked() {
                         cancel = true;
                     }
                 });
@@ -262,7 +264,7 @@ impl LeonApp {
             let mut go = false;
             let mut cancel = false;
             let cur = self.brush_preset.clone();
-            egui::Window::new("Exportar pinceles .abr").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            dialogui::window(ctx, "Exportar pinceles .abr", None, |w| w, |ui| {
                 ui.set_width(400.0);
                 ui.label("Qué pinceles van al archivo:");
                 ui.add_enabled_ui(cur.is_some(), |ui| {
@@ -276,10 +278,10 @@ impl LeonApp {
                 ui.add_space(4.0);
                 ui.label(RichText::new("Se escribe ABR versión 2, un formato que abre el software de ilustración profesional. Solo guarda la forma, el diámetro, la dureza, el espaciado, la redondez y el ángulo: las dinámicas, los efectos, el flujo y la opacidad no caben, y el informe te dirá cuáles se pierden en cada pincel.").size(11.5).color(MU));
                 ui.horizontal(|ui| {
-                    if ui.button("Elegir archivo y exportar…").clicked() {
+                    if pill(ui, "Elegir archivo y exportar…", true).clicked() {
                         go = true;
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if pill(ui, "Cancelar", false).clicked() {
                         cancel = true;
                     }
                 });
@@ -296,7 +298,7 @@ impl LeonApp {
         // ---- Informe ----
         if let Some(r) = &self.abr_report {
             let mut close = false;
-            egui::Window::new(&r.title).collapsible(false).resizable(true).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            dialogui::window(ctx, &r.title, None, |w| w.resizable(true), |ui| {
                 ui.set_width(460.0);
                 for g in &r.general {
                     ui.label(RichText::new(g).size(12.0).color(TX));
@@ -319,7 +321,7 @@ impl LeonApp {
                         });
                     });
                 }
-                if ui.button("Cerrar").clicked() {
+                if pill(ui, "Cerrar", true).clicked() {
                     close = true;
                 }
             });

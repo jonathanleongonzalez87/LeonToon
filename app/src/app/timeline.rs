@@ -351,10 +351,13 @@ impl LeonApp {
         };
         let ptr = resp.interact_pointer_pos();
         let hp = ptr.map(hit).unwrap_or(Hit::None);
+        // egui da por empezado un arrastre cuando el puntero ya se movió: lo que se arrastra se decide por dónde se pulsó.
+        let pressed_at = ui.input(|i| i.pointer.press_origin()).or(ptr);
+        let grabbed = pressed_at.map(hit).unwrap_or(Hit::None);
         // Arrastrar la barra de una capa: los extremos recortan, el cuerpo mueve la capa entera en el tiempo.
         let bar_id = ui.id().with("xs_bar");
         if resp.drag_started() {
-            if let (Hit::Bar(li, part), Some(p)) = (hp, ptr) {
+            if let (Hit::Bar(li, part), Some(p)) = (grabbed, pressed_at) {
                 self.checkpoint();
                 self.cl = li;
                 let f0 = ((p.x - o.x - NAME_W) / cell_w).floor() as i64;
@@ -367,20 +370,25 @@ impl LeonApp {
             if resp.dragged() {
                 let d = (((p.x - o.x - NAME_W) / cell_w).floor() as i64 - f0) as i32;
                 let last = len.saturating_sub(1);
-                let l = &mut self.project.layers[li];
-                match part {
-                    0 => l.in_f = (bi0 as i64 + d as i64).clamp(0, l.out_frame(len) as i64) as u32,
+                // Lo que diga el modelo vale para la capa y para su pareja enlazada.
+                let done = match part {
+                    // Mover el borde izquierdo recorta: un video o un sonido empiezan desde más adelante.
+                    0 => self.project.trim_layer_in(li, (bi0 as i64 + d as i64).max(0) as u32),
                     2 => {
-                        let o2 = (bo0 as i64 + d as i64).clamp(l.in_f as i64, last as i64) as u32;
-                        l.out_f = if o2 >= last { None } else { Some(o2) };
+                        let o2 = (bo0 as i64 + d as i64).clamp(self.project.layers[li].in_f as i64, last as i64) as u32;
+                        self.project.trim_layer_out(li, if o2 >= last { None } else { Some(o2) })
                     }
                     _ => {
                         let diff = d - applied;
-                        if diff != 0 {
-                            let real = l.shift_time(diff);
+                        let real = if diff != 0 { self.project.shift_layer(li, diff) } else { Some(0) };
+                        if let Some(real) = real.filter(|r| *r != 0) {
                             ui.data_mut(|dd| dd.insert_temp(bar_id, (li, part, f0, applied + real, bi0, bo0)));
                         }
+                        real.is_some()
                     }
+                };
+                if !done {
+                    self.say(LINK_LOCKED);
                 }
                 self.changed = true;
             }
@@ -390,7 +398,7 @@ impl LeonApp {
         }
         let drag_id = ui.id().with("xs_drag_col");
         if resp.drag_started() && bar_drag.is_none() {
-            if let Hit::Header(li, 0) = hp {
+            if let Hit::Header(li, 0) = grabbed {
                 ui.data_mut(|d| d.insert_temp(drag_id, li));
             }
         }
@@ -531,5 +539,110 @@ fn header_rect(horiz: bool, c: usize, o: Pos2, sx: f32, sy: f32, lane_h: f32, co
         Rect::from_min_size(Pos2::new(sx, o.y + HEAD_H + c as f32 * lane_h), Vec2::new(NAME_W, lane_h))
     } else {
         Rect::from_min_size(Pos2::new(o.x + NUM_W + c as f32 * col_w, sy), Vec2::new(col_w, HEAD_H))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AudioRef, VideoRef};
+
+    /// Arrastra en la línea de tiempo horizontal desde `from` (posición en la rejilla) `cells` cuadros, como lo hace el ratón:
+    /// pulsar, moverse poco a poco y soltar.
+    fn drag(app: &mut LeonApp, ctx: &egui::Context, from: Pos2, cells: f32) {
+        let dx = cells * CELL_W_BASE * app.xs_zoom / XS_ZOOM_DEFAULT;
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        // El reloj sigue corriendo entre un arrastre y el siguiente.
+        let mut t = ctx.input(|i| i.time) + 1.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            t += 0.02;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), time: Some(t), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                let before = super::super::meta_of(&app.project);
+                app.meta_skip = false;
+                app.frame_no += 1;
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.xsheet_grid(ui));
+                app.track_meta(ctx, &before);
+            });
+        };
+        frame(vec![egui::Event::PointerMoved(from)]);
+        frame(vec![]);
+        frame(vec![button(from, true)]);
+        for k in [0.15, 0.6, 1.0] {
+            frame(vec![egui::Event::PointerMoved(from + Vec2::new(dx * k, 0.0))]);
+        }
+        frame(vec![button(from + Vec2::new(dx, 0.0), false)]);
+        frame(vec![]);
+    }
+
+    /// Un punto de la barra de la primera capa: `edge` 0 = junto a la entrada, 1 = centro, 2 = junto a la salida.
+    fn bar(app: &LeonApp, edge: u8) -> Pos2 {
+        let cell = CELL_W_BASE * app.xs_zoom / XS_ZOOM_DEFAULT;
+        let l = &app.project.layers[0];
+        let (x0, x1) = (NAME_W + l.in_f as f32 * cell, NAME_W + (l.out_frame(app.project.length) + 1) as f32 * cell);
+        Pos2::new([x0 + 3.0, (x0 + x1) / 2.0, x1 - 3.0][edge as usize], HEAD_H + app.lane_h() - 4.0)
+    }
+
+    #[test]
+    fn dragging_the_edges_of_a_bar_trims_every_kind_of_layer() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        // Con «captura» no hay copias de seguridad ni archivos de sesión.
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.xs_horizontal = true;
+
+        let mut video = Layer::new("video");
+        video.kind = LayerKind::Video;
+        video.video = Some(VideoRef { path: "C:/no/existe.mp4".into(), rel: None, name: "v".into(), audio: false, key: "0".repeat(32), frames: 40, start: 0, rate: 24.0, base_fps: 24, per_frame: false });
+        let mut audio = Layer::new("audio");
+        audio.kind = LayerKind::Audio;
+        audio.audio = Some(AudioRef { path: "C:/no/existe.wav".into(), rel: None, name: "a".into(), offset: 0.0, params: Default::default(), video_key: None, picked: false, source: None });
+        for mut layer in [Layer::new("dibujo"), video, audio] {
+            let name = layer.name.clone();
+            layer.in_f = 4;
+            layer.out_f = Some(35);
+            app.project.layers = vec![layer];
+            app.project.length = 48;
+            app.project.fps = 24;
+            app.cl = 0;
+            let range = |app: &LeonApp| (app.project.layers[0].in_f, app.project.layers[0].out_f);
+
+            let from = bar(&app, 0);
+            drag(&mut app, &ctx, from, 6.0);
+            assert_eq!(range(&app), (10, Some(35)), "{name}: borde izquierdo");
+            let l = &app.project.layers[0];
+            assert!(l.video.as_ref().map_or(true, |v| v.start == 6), "{name}: se ve desde más adelante");
+            assert!(l.audio.as_ref().map_or(true, |a| (a.offset - 0.25).abs() < 1e-4), "{name}: suena desde más adelante");
+
+            let from = bar(&app, 2);
+            drag(&mut app, &ctx, from, -8.0);
+            assert_eq!(range(&app), (10, Some(27)), "{name}: borde derecho");
+
+            let from = bar(&app, 1);
+            drag(&mut app, &ctx, from, 5.0);
+            assert_eq!(range(&app), (15, Some(32)), "{name}: el centro mueve");
+        }
+    }
+
+    #[test]
+    fn dragging_a_linked_bar_edits_both_and_one_undo_puts_them_back() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.xs_horizontal = true;
+        app.project = crate::model::Project::blank(640, 360, 24, 48);
+        app.project.insert_video(0, 4, VideoRef { path: "C:/no/existe.mp4".into(), name: "v".into(), key: "0".repeat(32), frames: 32, rate: 24.0, base_fps: 24, audio: true, ..Default::default() });
+        app.cl = 0;
+        let pair = |app: &LeonApp| -> Vec<(u32, Option<u32>, Option<u32>, Option<f32>)> { app.project.layers[..2].iter().map(|l| (l.in_f, l.out_f, l.video.as_ref().map(|v| v.start), l.audio.as_ref().map(|a| a.offset))).collect() };
+        let start = pair(&app);
+        for (edge, cells, in_f, out_f) in [(0, 6.0, 10, 35), (2, -8.0, 4, 27), (1, 5.0, 9, 40)] {
+            let from = bar(&app, edge);
+            drag(&mut app, &ctx, from, cells);
+            let moved = pair(&app);
+            assert_eq!((moved[0].0, moved[0].1), (in_f, Some(out_f)), "borde {edge}");
+            assert_eq!((moved[0].0, moved[0].1), (moved[1].0, moved[1].1), "borde {edge}: el audio va con el video");
+            app.do_undo();
+            assert_eq!(pair(&app), start, "borde {edge}: un solo Deshacer");
+        }
     }
 }

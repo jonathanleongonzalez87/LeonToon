@@ -63,6 +63,7 @@ impl LeonApp {
         self.sync_animatic();
         self.audio_prepare();
         self.poll_export(ctx);
+        self.video_poll(ctx);
         self.title_bar(ctx);
         self.status_bar(ctx);
         egui::CentralPanel::default()
@@ -73,8 +74,8 @@ impl LeonApp {
     fn main_areas(&mut self, ui: &mut egui::Ui) {
         let full = ui.max_rect();
         let gap = 2.0;
-        let def = self.room_kind().def();
         let kind = self.room_kind();
+        let def = kind.def_in(self.set_id());
         let sm_room = kind == RoomKind::StopMotion;
         // Tamaños de los paneles: los elegidos por la persona, ajustados a la ventana (Issue #44).
         let sz = self.sizes.effective(full.size());
@@ -90,7 +91,7 @@ impl LeonApp {
         self.hover_area = 0;
 
         // Columna derecha: Capas y Propiedades (dos huecos)
-        let split_y = self.right_column(ui, right);
+        let (layers_top, split_y) = self.right_column(ui, right);
 
         // Cabecera de herramienta (ocupa también el ancho de la barra de herramientas)
         let below = if toolhead {
@@ -109,11 +110,17 @@ impl LeonApp {
             self.tool_column(&mut child);
         }
         let center = Rect::from_min_max(Pos2::new(below.min.x + left_w, below.min.y), below.max);
-        if !sm_room && !kind.slots().contains(&Slot::Time) {
-            // Sala sin línea de tiempo (Storyboard): el hueco principal ocupa todo el centro.
+        if !sm_room && !self.has_slot(Slot::Time) {
+            // Sala sin línea de tiempo (Dibujo en animación tradicional): el hueco principal ocupa todo el centro.
+            if pointer.map_or(false, |p| right.contains(p)) {
+                self.hover_area = 3;
+            }
             self.sm_cap_leave();
             self.draw_slot(ui, center, Slot::Main);
-            self.right_handles(ui, full, right, split_y, gap);
+            let bar = self.toolbar_handle(ui, below, tb_t, gap);
+            if self.right_handles(ui, full, right, layers_top, split_y, gap) || bar {
+                self.save_panel_sizes();
+            }
             return;
         }
         let (view, tl) = if self.xs_horizontal {
@@ -153,19 +160,7 @@ impl LeonApp {
         }
         // Bordes arrastrables (van al final para quedar por encima de las áreas): toolbar, línea de tiempo u hoja, y columna derecha.
         use panelsize::{resize_handle, PanelSizes, Resize};
-        let mut save = false;
-        if tb_t > 0.99 {
-            let bar = Rect::from_center_size(Pos2::new(below.min.x + sz.toolbar + gap * 0.5, below.center().y), Vec2::new(8.0, below.height()));
-            match resize_handle(ui, "toolbar", bar, true) {
-                Resize::Drag(p) => self.sizes.toolbar = p.x - below.min.x - gap * 0.5,
-                Resize::Reset => {
-                    self.sizes.toolbar = PanelSizes::default().toolbar;
-                    save = true;
-                }
-                Resize::Done => save = true,
-                Resize::None => {}
-            }
-        }
+        let mut save = self.toolbar_handle(ui, below, tb_t, gap);
         if sm_room {
             // La sala Stop Motion trae sus propios bordes arrastrables.
         } else if self.xs_horizontal {
@@ -191,14 +186,33 @@ impl LeonApp {
                 Resize::None => {}
             }
         }
-        if self.right_handles(ui, full, right, split_y, gap) || save {
+        if self.right_handles(ui, full, right, layers_top, split_y, gap) || save {
             self.save_panel_sizes();
         }
     }
 
+    /// Borde arrastrable de la barra de herramientas. Devuelve true si hay que guardar los tamaños.
+    fn toolbar_handle(&mut self, ui: &mut egui::Ui, below: Rect, tb_t: f32, gap: f32) -> bool {
+        use panelsize::{resize_handle, PanelSizes, Resize};
+        if tb_t <= 0.99 {
+            return false;
+        }
+        let bar = Rect::from_center_size(Pos2::new(below.min.x + self.sz.toolbar + gap * 0.5, below.center().y), Vec2::new(8.0, below.height()));
+        match resize_handle(ui, "toolbar", bar, true) {
+            Resize::Drag(p) => self.sizes.toolbar = p.x - below.min.x - gap * 0.5,
+            Resize::Reset => {
+                self.sizes.toolbar = PanelSizes::default().toolbar;
+                return true;
+            }
+            Resize::Done => return true,
+            Resize::None => {}
+        }
+        false
+    }
+
     /// Bordes arrastrables de la columna derecha: su ancho y el reparto entre capas y propiedades.
     /// Devuelve true si hay que guardar los tamaños.
-    fn right_handles(&mut self, ui: &mut egui::Ui, full: Rect, right: Rect, split_y: f32, gap: f32) -> bool {
+    fn right_handles(&mut self, ui: &mut egui::Ui, full: Rect, right: Rect, layers_top: f32, split_y: f32, gap: f32) -> bool {
         use panelsize::{resize_handle, PanelSizes, Resize};
         let mut save = false;
         let bar = Rect::from_center_size(Pos2::new(right.min.x - gap * 0.5, right.center().y), Vec2::new(8.0, right.height()));
@@ -213,7 +227,7 @@ impl LeonApp {
         }
         let bar = Rect::from_center_size(Pos2::new(right.center().x, split_y + 1.0), Vec2::new(right.width(), 8.0));
         match resize_handle(ui, "layers", bar, false) {
-            Resize::Drag(p) => self.sizes.layers = p.y - right.min.y,
+            Resize::Drag(p) => self.sizes.layers = p.y - layers_top,
             Resize::Reset => {
                 self.sizes.layers = 0.0;
                 save = true;
@@ -452,6 +466,12 @@ impl LeonApp {
             }
             if item(ui, "Guardar como…", "Ctrl+Mayús+S") {
                 self.save_as();
+            }
+            if item(ui, "Importar video…", "") {
+                self.import_video();
+            }
+            if item(ui, "Vaciar caché de video…", "") {
+                self.open_empty_cache();
             }
             ui.separator();
             if item(ui, "Recuperar copia automática…", "") {

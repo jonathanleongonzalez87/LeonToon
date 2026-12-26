@@ -1,5 +1,7 @@
 //! Ventanas: cambios sin guardar, nuevo proyecto, guía rápida y "acerca de".
 
+use super::shell::pill;
+use super::dialogui;
 use super::*;
 
 impl LeonApp {
@@ -19,7 +21,7 @@ impl LeonApp {
     fn add_layer_menu(&mut self, ctx: &egui::Context) {
         let Some(at) = self.add_menu else { return };
         let screen = ctx.screen_rect();
-        let pos = Pos2::new(at.x.min(screen.max.x - 250.0).max(screen.min.x + 4.0), at.y.min(screen.max.y - 290.0).max(screen.min.y + 4.0));
+        let pos = Pos2::new(at.x.min(screen.max.x - 250.0).max(screen.min.x + 4.0), at.y.min(screen.max.y - 420.0).max(screen.min.y + 4.0));
         let mut pick: Option<LayerKind> = None;
         let out = egui::Area::new(egui::Id::new("add_layer_menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
             egui::Frame::default()
@@ -65,27 +67,23 @@ impl LeonApp {
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
         let Some(p) = self.pending.clone() else { return };
         let mut close = false;
-        egui::Window::new("Cambios sin guardar")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        dialogui::window(ctx, "Cambios sin guardar", None, |w| w, |ui| {
                 ui.label("Tu proyecto tiene cambios que no se han guardado.");
                 ui.label("¿Quieres guardarlos antes de continuar?");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Guardar").strong()).clicked() {
+                    if pill(ui, "Guardar", true).clicked() {
                         close = true;
                         if self.save() {
                             self.perform(ctx, p.clone());
                         }
                     }
-                    if ui.button("No guardar").clicked() {
+                    if pill(ui, "No guardar", false).clicked() {
                         close = true;
                         self.dirty = false;
                         self.perform(ctx, p.clone());
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if pill(ui, "Cancelar", false).clicked() {
                         close = true;
                     }
                 });
@@ -102,12 +100,7 @@ impl LeonApp {
         let mut open = true;
         let mut create = false;
         let mut cancel = false;
-        egui::Window::new("Nuevo proyecto")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        dialogui::window(ctx, "Nuevo proyecto", Some(&mut open), |w| w, |ui| {
                 ui.label("Elige un formato:");
                 ui.horizontal_wrapped(|ui| {
                     for (name, w, h) in [
@@ -116,7 +109,7 @@ impl LeonApp {
                         ("Cuadrado 1080×1080", 1080, 1080),
                         ("Vertical 1080×1920", 1080, 1920),
                     ] {
-                        if ui.selectable_label(self.new_w == w && self.new_h == h, name).clicked() {
+                        if pill(ui, name, self.new_w == w && self.new_h == h).clicked() {
                             self.new_w = w;
                             self.new_h = h;
                         }
@@ -134,7 +127,7 @@ impl LeonApp {
                     ui.label("Velocidad");
                     ui.horizontal(|ui| {
                         for f in [12, 24, 30] {
-                            if ui.selectable_label(self.new_fps == f, format!("{f} fps")).clicked() {
+                            if pill(ui, &format!("{f} fps"), self.new_fps == f).clicked() {
                                 self.new_fps = f;
                             }
                         }
@@ -151,10 +144,10 @@ impl LeonApp {
                 );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Crear").strong()).clicked() {
+                    if pill(ui, "Crear", true).clicked() {
                         create = true;
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if pill(ui, "Cancelar", false).clicked() {
                         cancel = true;
                     }
                 });
@@ -176,12 +169,7 @@ impl LeonApp {
             return;
         }
         let mut open = true;
-        egui::Window::new("Guía rápida")
-            .open(&mut open)
-            .default_width(480.0)
-            .collapsible(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        dialogui::window(ctx, "Guía rápida", Some(&mut open), |w| w.resizable(true).default_width(480.0), |ui| {
                 egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                     ui.heading("Tu primera animación en 5 pasos");
                     let steps = [
@@ -249,12 +237,7 @@ impl LeonApp {
             return;
         }
         let mut open = true;
-        egui::Window::new("Acerca de LeonToon")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        dialogui::window(ctx, "Acerca de LeonToon", Some(&mut open), |w| w, |ui| {
                 ui.heading(RichText::new("LeonToon").color(ACCENT));
                 ui.label("Estudio de animación 2D cuadro a cuadro.");
                 ui.label(format!("Versión {}", env!("CARGO_PKG_VERSION")));

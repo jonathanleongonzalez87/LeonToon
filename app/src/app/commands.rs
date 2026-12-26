@@ -157,6 +157,10 @@ pub(super) fn registry() -> Vec<Command> {
     v.push(cmd("Guardar", "proyecto archivo", "Ctrl+S", Both, |a| {
         a.save();
     }));
+    v.push(cmd("Importar video…", "video mp4 mov importar", "", Both, |a| a.import_video()));
+    v.push(cmd("Localizar video…", "video mover archivo enlazar", "", Both, |a| a.locate_video()));
+    v.push(cmd("Separar video y audio", "desenlazar enlace", "", Obj, |a| a.separate_linked(a.cl)));
+    v.push(cmd("Vaciar caché de video…", "video limpiar espacio disco", "", Both, |a| a.open_empty_cache()));
     v.push(cmd("Abrir o cerrar la vista 3D", "2d espacio escena", "Ctrl+3", Both, |a| a.toggle_view3d()));
     v.push(cmd("Vista 3D: frontal", "frente", "Num 1", Both, view3(4)));
     v.push(cmd("Vista 3D: lateral", "derecha costado", "Num 3", Both, view3(3)));
