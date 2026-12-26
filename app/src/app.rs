@@ -6,6 +6,7 @@ mod dialogs;
 mod commands;
 mod edit;
 mod icons;
+mod toolicons;
 mod palette;
 mod panels;
 mod rooms;
@@ -63,6 +64,7 @@ use eframe::egui::{
 };
 use catalog::*;
 use icons::*;
+use toolicons::draw_tool_icon;
 use std::path::{Path, PathBuf};
 
 // ---------- Colores de la interfaz (prototipo de interfaz v0.3 de LeonToon) ----------
