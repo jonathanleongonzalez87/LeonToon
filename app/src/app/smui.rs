@@ -63,7 +63,7 @@ impl LeonApp {
         self.dirty = true;
     }
 
-    fn sm_adopt(&mut self, folder: SeqFolder, note: OpenNote) {
+    pub(super) fn sm_adopt(&mut self, folder: SeqFolder, note: OpenNote) {
         let pdir = self.project_dir();
         let r = SmRef::new(&folder, pdir.as_deref());
         let orphans = folder.orphans().len();

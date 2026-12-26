@@ -178,3 +178,74 @@ fn saving_over_a_damaged_file_keeps_the_good_backup_and_the_damaged_one() {
     let aside = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("danado"));
     assert_eq!(std::fs::read(aside.expect("el archivo dañado se aparta").path()).unwrap(), BROKEN);
 }
+
+// ---------- 5. Deshacer en Stop Motion ----------
+
+fn jpeg(gray: u8) -> Vec<u8> {
+    let mut b = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut b).encode_image(&image::RgbImage::from_pixel(32, 18, image::Rgb([gray; 3]))).unwrap();
+    b
+}
+
+/// La sala Stop Motion con una secuencia de tres fotos, ya cambiada (una foto duplicada). Devuelve su identificador.
+fn app_with_sequence() -> (LeonApp, String) {
+    let mut f = crate::stopmotion::SeqFolder::create(&fresh_data().join("toma"), "Toma", 12).unwrap();
+    for gray in [10, 90, 170] {
+        f.append_photo(&jpeg(gray), None).unwrap();
+    }
+    let mut app = app();
+    app.project = marked(24);
+    app.project.layers[0].kind = LayerKind::StopMotion;
+    app.cl = 0;
+    app.sm_adopt(f, crate::stopmotion::OpenNote::Ok);
+    app.goto_room_kind(RoomKind::StopMotion);
+    app.undo.clear();
+    let r = app.project.layers[0].stopmotion.clone().unwrap();
+    app.sm_ui.sel_one(app.sm[&r.id].folder.seq.items[0].id.clone());
+    app.sm_act(&r.id, &r, smroom::Act::Duplicate);
+    assert_eq!(app.sm[&r.id].folder.seq.items.len(), 4);
+    (app, r.id)
+}
+
+#[test]
+fn undo_after_drawing_undoes_the_drawing_not_the_sequence() {
+    let (mut app, id) = app_with_sequence();
+    app.pre = Some(app.project.clone());
+    app.changed = true;
+    app.project.background = [1, 2, 3, 255];
+    app.finish_gesture();
+    app.do_undo();
+    assert_eq!(app.sm[&id].folder.seq.items.len(), 4, "la secuencia no se toca");
+    assert_ne!(app.project.background, [1, 2, 3, 255], "se deshace lo último");
+}
+
+#[test]
+fn undo_after_a_panel_change_undoes_that_change() {
+    let ctx = egui::Context::default();
+    let (mut app, id) = app_with_sequence();
+    let before = meta_of(&app.project);
+    app.meta_skip = false;
+    app.project.layers[0].name = "Otro nombre".into();
+    app.track_meta(&ctx, &before);
+    app.do_undo();
+    assert_eq!(app.sm[&id].folder.seq.items.len(), 4);
+    assert_ne!(app.project.layers[0].name, "Otro nombre");
+}
+
+/// La foto nueva alarga el proyecto: eso no es un cambio aparte, Ctrl+Z quita la foto.
+#[test]
+fn undo_after_a_capture_that_lengthens_the_project_removes_the_photo() {
+    let ctx = egui::Context::default();
+    let (mut app, id) = app_with_sequence();
+    app.project.length = 1;
+    let cam = crate::capture::DeviceInfo { id: "prueba:1".into(), name: "Cámara de prueba".into(), provider: "prueba".into() };
+    app.sm_ui.cap.chosen = Some(cam.id.clone());
+    app.sm_ui.cap.devices = vec![cam];
+    let before = meta_of(&app.project);
+    app.meta_skip = false;
+    assert!(app.sm_cap_commit(crate::capture::CapturedPhoto { bytes: jpeg(250), width: 32, height: 18, png: false }));
+    assert!(app.project.length > 1);
+    app.track_meta(&ctx, &before);
+    app.do_undo();
+    assert_eq!(app.sm[&id].folder.seq.items.len(), 4, "se quita la foto capturada");
+}

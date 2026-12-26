@@ -1104,6 +1104,8 @@ impl LeonApp {
     }
 
     fn push_undo(&mut self, p: Project) {
+        // Un cambio del proyecto: Ctrl+Z vuelve a deshacer el proyecto, no la secuencia.
+        self.sm_ui.last_was_seq = false;
         self.undo.push(p);
         if self.undo.len() > 150 {
             self.undo.remove(0);
@@ -1113,8 +1115,6 @@ impl LeonApp {
     }
 
     fn checkpoint(&mut self) {
-        // Un cambio del proyecto: Ctrl+Z vuelve a deshacer el proyecto, no la secuencia.
-        self.sm_ui.last_was_seq = false;
         let p = self.project.clone();
         self.push_undo(p);
         self.meta_skip = true;

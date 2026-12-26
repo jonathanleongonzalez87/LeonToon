@@ -32,10 +32,10 @@ pub(super) struct CapState {
     /// El visor muestra el Live View.
     pub live: bool,
     providers: Vec<Arc<dyn capture::CaptureProvider>>,
-    devices: Vec<DeviceInfo>,
+    pub(super) devices: Vec<DeviceInfo>,
     list_errors: Vec<String>,
     listed: bool,
-    chosen: Option<String>,
+    pub(super) chosen: Option<String>,
     session: Option<Session>,
     controls: Vec<Control>,
     full: Option<(u32, u32)>,
@@ -244,7 +244,7 @@ impl LeonApp {
     }
 
     /// Pone la foto en la carpeta de la secuencia y al final de la línea de tiempo, y lleva el cabezal a ella.
-    fn sm_cap_commit(&mut self, photo: CapturedPhoto) -> bool {
+    pub(super) fn sm_cap_commit(&mut self, photo: CapturedPhoto) -> bool {
         let Some(li) = self.sm_room_layer() else { return false };
         let Some(r) = self.project.layers[li].stopmotion.clone() else {
             self.sm_ui.cap.problem = Some("La capa Stop Motion no tiene secuencia: créala antes de capturar.".into());
@@ -277,6 +277,8 @@ impl LeonApp {
         self.sm_after_edit(&r.id, pdir);
         if need > plen {
             self.project.length = need.clamp(1, 100_000);
+            // Parte de la captura: no es un cambio aparte, Ctrl+Z quita la foto.
+            self.meta_skip = true;
         }
         self.frame = frame.min(self.project.length.saturating_sub(1));
         self.playing = false;
