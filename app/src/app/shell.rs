@@ -454,6 +454,9 @@ impl LeonApp {
             if item(ui, "Guardar como…", "Ctrl+Mayús+S") {
                 self.save_as();
             }
+            if item(ui, "Importar video…", "") {
+                self.import_video();
+            }
             ui.separator();
             if item(ui, "Recuperar copia automática…", "") {
                 self.request(ctx, Pending::Recover);

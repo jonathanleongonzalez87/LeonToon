@@ -581,8 +581,11 @@ impl LeonApp {
             RightKind::Color => {
                 self.palette_groups(ui);
                 ui.add_space(6.0);
-                panel_header(ui, "Dibujos de la capa");
-                self.level_strip(ui);
+                // Un video no tiene dibujos.
+                if self.layer().video.is_none() {
+                    panel_header(ui, "Dibujos de la capa");
+                    self.level_strip(ui);
+                }
             }
             RightKind::Palettes => self.palette_panel(ui),
             RightKind::Interp => {
@@ -1025,10 +1028,12 @@ impl LeonApp {
                 let key = l.key_at_or_before(self.frame);
                 let num = key.and_then(|k| l.drawing_number(k)).map(|n| format!("#{}", n + 1)).unwrap_or_else(|| "vacío".into());
                 let strokes = l.drawing_at(self.frame).map_or(0, |d| d.strokes.len());
-                panel_header(ui, "Cuadro actual");
-                row(ui, "Cuadro", format!("{} de {}", self.frame + 1, self.project.length));
-                row(ui, "Dibujo", num);
-                row(ui, "Trazos", strokes.to_string());
+                if l.video.is_none() {
+                    panel_header(ui, "Cuadro actual");
+                    row(ui, "Cuadro", format!("{} de {}", self.frame + 1, self.project.length));
+                    row(ui, "Dibujo", num);
+                    row(ui, "Trazos", strokes.to_string());
+                }
                 let t = l.transform_at(self.frame);
                 panel_header(ui, "Transformación");
                 row(ui, "Posición X", format!("{:.0} px", t.x));
