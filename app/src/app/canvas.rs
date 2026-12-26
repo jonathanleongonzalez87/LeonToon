@@ -437,11 +437,11 @@ fn raster_tex_id(ctx: &egui::Context, r: &crate::raster::Raster, tint: u8) -> eg
         let e = c.entry((r.ver, tint)).or_insert_with(|| {
             let size = [r.w as usize, r.h as usize];
             let img = if tint == 0 {
-                egui::ColorImage::from_rgba_premultiplied(size, &r.data)
+                egui::ColorImage::from_rgba_premultiplied(size, &r.data())
             } else {
                 let t = if tint == 1 { ONION_BEFORE } else { ONION_AFTER };
-                let mut px = Vec::with_capacity(r.data.len());
-                for p in r.data.chunks_exact(4) {
+                let mut px = Vec::with_capacity(r.data().len());
+                for p in r.data().chunks_exact(4) {
                     let a = p[3] as u32;
                     px.extend_from_slice(&[(t.r() as u32 * a / 255) as u8, (t.g() as u32 * a / 255) as u8, (t.b() as u32 * a / 255) as u8, p[3]]);
                 }

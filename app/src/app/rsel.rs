@@ -22,7 +22,7 @@ fn region(r: &crate::raster::Raster, b: [i32; 4]) -> Option<Pixmap> {
     for y in 0..h {
         let si = (((b[1] as u32 + y) * r.w + b[0] as u32) * 4) as usize;
         let di = (y * w * 4) as usize;
-        d[di..di + (w * 4) as usize].copy_from_slice(r.data.get(si..si + (w * 4) as usize)?);
+        d[di..di + (w * 4) as usize].copy_from_slice(r.data().get(si..si + (w * 4) as usize)?);
     }
     Some(pm)
 }
@@ -126,7 +126,7 @@ impl LeonApp {
         let b = [min(|p| p.x).floor() as i32, min(|p| p.y).floor() as i32, max(|p| p.x).ceil() as i32, max(|p| p.y).ceil() as i32];
         if let Some(r) = self.raster_mut() {
             r.edit(|pm| {
-                pm.data_mut().copy_from_slice(&d.base.data);
+                pm.data_mut().copy_from_slice(&d.base.data());
                 pm.draw_pixmap(0, 0, d.float.as_ref(), &paint, xf, None);
             });
             self.changed = true;

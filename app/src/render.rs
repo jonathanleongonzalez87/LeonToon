@@ -55,7 +55,7 @@ pub fn layer_transform(t: &XKey, w: f32, h: f32, scale: f32) -> Transform {
 pub fn draw_drawing(pm: &mut Pixmap, d: &Drawing, tr: Transform) {
     // Capas de mapa de bits: los píxeles van debajo de los trazos.
     if let Some(r) = &d.raster {
-        if let Some(pr) = PixmapRef::from_bytes(&r.data, r.w, r.h) {
+        if let Some(pr) = PixmapRef::from_bytes(&r.data(), r.w, r.h) {
             let pp = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
             pm.draw_pixmap(0, 0, pr, &pp, tr, None);
         }

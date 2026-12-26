@@ -1482,7 +1482,7 @@ impl LeonApp {
         let key = format!("{:.2}|{:.2}|{:?}|{:?}", spec.size, spec.opacity, spec.params, names);
         if self.brush_prev.as_ref().map(|(k, _)| k) != Some(&key) {
             let r = crate::brush::preview(spec, 240, 60);
-            let img = egui::ColorImage::from_rgba_premultiplied([240, 60], &r.data);
+            let img = egui::ColorImage::from_rgba_premultiplied([240, 60], &r.data());
             match &mut self.brush_prev {
                 Some((k, tex)) => {
                     tex.set(img, egui::TextureOptions::LINEAR);
