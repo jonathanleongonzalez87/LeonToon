@@ -14,25 +14,58 @@ pub(super) fn slot_key(room: RoomKind, slot: Slot) -> String {
     format!("{}/{}", room.def().id, slot.id())
 }
 
+/// Los huecos de una sala en un proyecto: los del tipo de trabajo, más la línea de tiempo si el tipo no la trae pero el
+/// proyecto ya tenía elegido qué poner en ella (lo que la persona personalizó no se pierde).
+pub(super) fn room_slots(saved: &BTreeMap<String, String>, set: &str, room: RoomKind) -> Vec<Slot> {
+    let mut v = room.slots(set);
+    if room != RoomKind::StopMotion && !v.contains(&Slot::Time) && saved.get(&slot_key(room, Slot::Time)).and_then(|id| Editor::from_id(id)).is_some() {
+        v.push(Slot::Time);
+    }
+    v
+}
+
 /// El editor elegido para un hueco en lo guardado en el proyecto. Lo que no se entiende (sala, hueco o editor desconocidos, un
 /// hueco que la sala no tiene, o el editor por defecto) se ignora: un archivo roto nunca impide abrirlo.
-pub(super) fn slot_choice(saved: &BTreeMap<String, String>, room: RoomKind, slot: Slot) -> Option<Editor> {
+pub(super) fn slot_choice(saved: &BTreeMap<String, String>, set: &str, room: RoomKind, slot: Slot) -> Option<Editor> {
     let ed = Editor::from_id(saved.get(&slot_key(room, slot))?)?;
-    (room.slots().contains(&slot) && ed != room.default_editor(slot)).then_some(ed)
+    (room_slots(saved, set, room).contains(&slot) && ed != room.default_editor(set, slot)).then_some(ed)
 }
 
 impl LeonApp {
+    /// El tipo de trabajo del proyecto (el que no lo dice o no se reconoce es de animación tradicional).
+    pub(super) fn set_id(&self) -> &'static str {
+        room_set(&self.project.room_set).id
+    }
+
+    /// ¿La sala actual tiene ese hueco?
+    pub(super) fn has_slot(&self, slot: Slot) -> bool {
+        room_slots(&self.project.slots, self.set_id(), self.room_kind()).contains(&slot)
+    }
+
+    /// ¿La cabeza de reproducción es la de la tira del storyboard (en segundos) y no el cuadro actual? En la sala Storyboard
+    /// y en Exportar cuando ahí está la línea de tiempo del storyboard.
+    pub(super) fn story_time(&self) -> bool {
+        match self.room_kind() {
+            RoomKind::Story => true,
+            RoomKind::Exportar => self.slot_editor(Slot::Time) == Editor::PanelTimeline,
+            _ => false,
+        }
+    }
+
     /// El editor que muestra un hueco en la sala actual: el que se eligió en este proyecto o el del preset.
     pub(super) fn slot_editor(&self, slot: Slot) -> Editor {
         let room = self.room_kind();
-        slot_choice(&self.project.slots, room, slot).unwrap_or_else(|| room.default_editor(slot))
+        let set = self.set_id();
+        slot_choice(&self.project.slots, set, room, slot).unwrap_or_else(|| room.default_editor(set, slot))
     }
 
     /// Elige el editor de un hueco. Se guarda en el proyecto (no en todos): elegir el editor por defecto borra la elección.
     pub(super) fn set_slot_editor(&mut self, slot: Slot, ed: Editor) {
         let room = self.room_kind();
         let key = slot_key(room, slot);
-        if ed == room.default_editor(slot) {
+        // En un hueco que el tipo de trabajo no trae, lo guardado es lo que lo mantiene: también el editor por defecto.
+        let set = self.set_id();
+        if ed == room.default_editor(set, slot) && room.slots(set).contains(&slot) {
             self.project.slots.remove(&key);
         } else {
             self.project.slots.insert(key, ed.id().to_string());
@@ -214,25 +247,26 @@ mod tests {
 
     #[test]
     fn cada_sala_tiene_editor_por_defecto_en_todos_sus_huecos_y_el_principal_es_visor_o_storyboard() {
-        for room in RoomKind::ALL {
-            assert!(!room.slots().is_empty());
+        for (set, room) in ROOM_SETS.iter().flat_map(|s| RoomKind::ALL.map(|r| (s.id, r))) {
+            let slots = room.slots(set);
+            assert!(!slots.is_empty());
             // No hay huecos repetidos.
             let mut seen = std::collections::HashSet::new();
-            assert!(room.slots().iter().all(|s| seen.insert(*s)), "hueco repetido en {}", room.def().name);
+            assert!(slots.iter().all(|s| seen.insert(*s)), "hueco repetido en {}", room.def().name);
             // Las salas con visor o storyboard en el centro son las que tienen hueco principal.
-            if room.slots().contains(&Slot::Main) {
-                let d = room.default_editor(Slot::Main);
+            if slots.contains(&Slot::Main) {
+                let d = room.default_editor(set, Slot::Main);
                 assert!(d == Editor::Viewer || d == Editor::Storyboard);
                 assert_eq!(d == Editor::Storyboard, room.def().story);
             }
-            assert!(room.slots().contains(&Slot::Layers) && room.slots().contains(&Slot::Props));
+            assert!(slots.contains(&Slot::Layers) && slots.contains(&Slot::Props));
         }
-        assert_eq!(RoomKind::StopMotion.default_editor(Slot::SmStage), Editor::SmStage);
+        assert_eq!(RoomKind::StopMotion.default_editor("stopmotion", Slot::SmStage), Editor::SmStage);
         // Las salas de motion graphics traen la línea de tiempo de montaje; las demás, la de siempre.
-        assert_eq!(RoomKind::Interp.default_editor(Slot::Time), Editor::Montage);
-        assert_eq!(RoomKind::Comp.default_editor(Slot::Time), Editor::Montage);
-        assert_eq!(RoomKind::Layout.default_editor(Slot::Time), Editor::Timeline);
-        assert!(!RoomKind::StopMotion.slots().contains(&Slot::Main));
+        assert_eq!(RoomKind::Interp.default_editor("trad", Slot::Time), Editor::Montage);
+        assert_eq!(RoomKind::Comp.default_editor("trad", Slot::Time), Editor::Montage);
+        assert_eq!(RoomKind::Layout.default_editor("trad", Slot::Time), Editor::Timeline);
+        assert!(!RoomKind::StopMotion.slots("stopmotion").contains(&Slot::Main));
     }
 
     #[test]
@@ -253,8 +287,8 @@ mod tests {
         p.slots.insert(slot_key(RoomKind::StopMotion, Slot::SmRight), Editor::Preview.id().into());
         p.slots.insert(slot_key(RoomKind::Layout, Slot::Time), Editor::Curves.id().into());
         let back: crate::model::Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-        assert_eq!(slot_choice(&back.slots, RoomKind::StopMotion, Slot::SmRight), Some(Editor::Preview));
-        assert_eq!(slot_choice(&back.slots, RoomKind::Layout, Slot::Time), Some(Editor::Curves));
+        assert_eq!(slot_choice(&back.slots, "stopmotion", RoomKind::StopMotion, Slot::SmRight), Some(Editor::Preview));
+        assert_eq!(slot_choice(&back.slots, "trad", RoomKind::Layout, Slot::Time), Some(Editor::Curves));
         // Un proyecto nuevo no trae ninguna elección: arranca con los presets de fábrica.
         assert!(crate::model::Project::blank(1280, 720, 24, 24).slots.is_empty());
     }
@@ -274,7 +308,7 @@ mod tests {
             m.insert(k.to_string(), v.to_string());
         }
         // Solo vale la primera: el hueco sm_left no existe en Layout y time con timeline es el valor por defecto.
-        let valid: Vec<_> = RoomKind::ALL.into_iter().flat_map(|r| Slot::ALL.into_iter().map(move |s| (r, s))).filter(|(r, s)| slot_choice(&m, *r, *s).is_some()).collect();
+        let valid: Vec<_> = RoomKind::ALL.into_iter().flat_map(|r| Slot::ALL.into_iter().map(move |s| (r, s))).filter(|(r, s)| slot_choice(&m, "trad", *r, *s).is_some()).collect();
         assert_eq!(valid, vec![(RoomKind::StopMotion, Slot::SmRight)]);
     }
     #[test]
@@ -286,6 +320,152 @@ mod tests {
         }
         for g in EditorGroup::ALL {
             let _ = group_tint(g);
+        }
+    }
+
+    // ---- La disposición depende del tipo de trabajo y de la sala ----
+
+    fn app_of(set: &str) -> LeonApp {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        // Con «captura» no hay copias de seguridad ni archivos de sesión.
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.project.room_set = set.into();
+        app.project.rooms = super::super::start::tabs_for_set(set);
+        app.project.slots.clear();
+        app
+    }
+
+    #[test]
+    fn cada_tipo_trae_las_salas_de_la_tabla() {
+        use RoomKind as R;
+        let rooms = |id: &str| super::super::catalog::room_set(id).rooms.to_vec();
+        assert_eq!(rooms("story"), [R::Story, R::Exportar]);
+        assert_eq!(rooms("animatic"), [R::Animatic, R::Exportar]);
+        assert_eq!(rooms("stopmotion"), [R::StopMotion, R::Timing, R::Exportar]);
+        assert_eq!(rooms("trad"), [R::Layout, R::Dibujo, R::Limpieza, R::Animacion, R::Timing, R::Color, R::Exportar]);
+        assert_eq!(rooms("cutout"), [R::Layout, R::Rig, R::Animacion, R::Interp, R::Exportar]);
+        assert_eq!(rooms("mg"), [R::Layout, R::Interp, R::Comp, R::Exportar]);
+    }
+
+    #[test]
+    fn una_sala_compartida_se_dispone_segun_el_tipo_de_trabajo() {
+        use RoomKind as R;
+        for (set, room, time, horizontal) in [
+            ("story", R::Exportar, Editor::PanelTimeline, true),
+            ("animatic", R::Exportar, Editor::Timeline, true),
+            ("trad", R::Exportar, Editor::Timeline, true),
+            ("trad", R::Animacion, Editor::Timeline, false),
+            ("trad", R::Timing, Editor::Timeline, false),
+            ("cutout", R::Animacion, Editor::Montage, true),
+            ("cutout", R::Exportar, Editor::Timeline, true),
+            ("mg", R::Layout, Editor::Montage, true),
+            ("mg", R::Interp, Editor::Montage, true),
+            ("mg", R::Comp, Editor::Montage, true),
+            ("mg", R::Exportar, Editor::Montage, true),
+            ("stopmotion", R::Timing, Editor::SmStrip, true),
+            ("stopmotion", R::Exportar, Editor::SmStrip, true),
+        ] {
+            let mut app = app_of(set);
+            app.goto_room_kind(room);
+            assert_eq!((app.slot_editor(Slot::Time), app.xs_horizontal), (time, horizontal), "{set}/{}", room.def().name);
+        }
+    }
+
+    #[test]
+    fn entrar_en_animacion_tradicional_enciende_papel_cebolla_bucle_y_pincel() {
+        let mut app = app_of("trad");
+        (app.onion, app.loop_play, app.tool) = (false, false, Tool::Fill);
+        app.goto_room_kind(RoomKind::Animacion);
+        assert_eq!((app.onion, app.loop_play, app.tool), (true, true, Tool::Brush));
+        // En el cutout la sala es de poses: no toca el papel cebolla ni la herramienta.
+        let mut app = app_of("cutout");
+        (app.onion, app.tool) = (false, Tool::Select);
+        app.goto_room_kind(RoomKind::Animacion);
+        assert_eq!((app.onion, app.tool), (false, Tool::Select));
+    }
+
+    #[test]
+    fn la_vista_previa_sale_donde_dice_la_tabla() {
+        use RoomKind as R;
+        for (set, with) in [
+            ("story", vec![R::Story, R::Exportar]),
+            ("animatic", vec![R::Animatic]),
+            ("trad", vec![R::Limpieza, R::Animacion, R::Color]),
+            ("cutout", vec![R::Layout, R::Rig, R::Animacion, R::Interp, R::Exportar]),
+            ("mg", vec![R::Layout, R::Interp, R::Comp, R::Exportar]),
+            ("stopmotion", vec![R::Timing, R::Exportar]),
+        ] {
+            for &room in super::super::catalog::room_set(set).rooms {
+                assert_eq!(room.slots(set).contains(&Slot::Monitor), with.contains(&room), "{set}/{}", room.def().name);
+                assert_eq!(room.default_editor(set, Slot::Monitor), Editor::Preview);
+            }
+        }
+    }
+
+    #[test]
+    fn dibujo_tradicional_no_trae_linea_de_tiempo_salvo_que_la_persona_la_hubiera_cambiado() {
+        let mut app = app_of("trad");
+        app.goto_room_kind(RoomKind::Dibujo);
+        assert!(!app.has_slot(Slot::Time) && app.has_slot(Slot::Main));
+        // Fuera de la animación tradicional la sala Dibujo sigue como siempre.
+        app.project.room_set = "mg".into();
+        assert!(app.has_slot(Slot::Time));
+        // Un proyecto que ya tenía elegido qué poner abajo lo sigue viendo, y elegir el editor de fábrica no lo esconde.
+        app.project.room_set = "trad".into();
+        app.project.slots.insert(slot_key(RoomKind::Dibujo, Slot::Time), Editor::Curves.id().into());
+        assert!(app.has_slot(Slot::Time));
+        assert_eq!(app.slot_editor(Slot::Time), Editor::Curves);
+        app.set_slot_editor(Slot::Time, Editor::Timeline);
+        assert!(app.has_slot(Slot::Time));
+        assert_eq!(app.slot_editor(Slot::Time), Editor::Timeline);
+        // Restablecer la sala vuelve a la de fábrica.
+        app.reset_room_slots();
+        assert!(!app.has_slot(Slot::Time));
+    }
+
+    #[test]
+    fn lo_personalizado_gana_al_preset_del_tipo_de_trabajo() {
+        let mut app = app_of("mg");
+        app.project.slots.insert(slot_key(RoomKind::Exportar, Slot::Time), Editor::Curves.id().into());
+        app.goto_room_kind(RoomKind::Exportar);
+        assert_eq!(app.slot_editor(Slot::Time), Editor::Curves);
+    }
+
+    #[test]
+    fn exportar_del_storyboard_reproduce_la_tira_de_planos() {
+        let mut app = app_of("story");
+        app.project.storyboard = (1..=3).map(crate::model::Panel::new).collect();
+        app.goto_room_kind(RoomKind::Exportar);
+        app.toggle_play();
+        assert!(app.story_playing && !app.playing);
+        // Al cambiar de sala no sigue sonando.
+        app.goto_room_kind(RoomKind::Story);
+        assert!(!app.story_playing);
+        // En los demás tipos, Exportar reproduce los cuadros.
+        let mut app = app_of("trad");
+        app.goto_room_kind(RoomKind::Exportar);
+        app.toggle_play();
+        assert!(app.playing && !app.story_playing);
+    }
+
+    /// Arma la ventana entera de cada sala: ninguna falla por falta de sitio.
+    #[test]
+    fn todas_las_salas_de_cada_tipo_se_dibujan_en_la_ventana_minima_y_en_la_normal() {
+        for size in [Vec2::new(960.0, 620.0), Vec2::new(1440.0, 900.0)] {
+            for set in &ROOM_SETS {
+                let ctx = egui::Context::default();
+                let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+                let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+                app.stage = super::super::start::Stage::Work;
+                app.project.room_set = set.id.into();
+                app.project.rooms = super::super::start::tabs_for_set(set.id);
+                for &room in set.rooms {
+                    app.goto_room_kind(room);
+                    let mut raw = egui::RawInput::default();
+                    raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+                    let _ = ctx.run(raw, |ctx| app.shell(ctx));
+                }
+            }
         }
     }
 }

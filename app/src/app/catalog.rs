@@ -307,7 +307,7 @@ pub(crate) struct RoomSet {
 /// El orden es el del proceso de producción: primero el storyboard y el animatic, y después las técnicas.
 pub(crate) const ROOM_SETS: [RoomSet; 6] = [
     RoomSet { id: "story", name: "Storyboard", rooms: &[RoomKind::Story, RoomKind::Exportar] },
-    RoomSet { id: "animatic", name: "Animatic", rooms: &[RoomKind::Story, RoomKind::Animatic, RoomKind::Exportar] },
+    RoomSet { id: "animatic", name: "Animatic", rooms: &[RoomKind::Animatic, RoomKind::Exportar] },
     RoomSet {
         id: "trad",
         name: "Animación tradicional",
@@ -327,7 +327,7 @@ pub(crate) const ROOM_SETS: [RoomSet; 6] = [
         rooms: &[RoomKind::Layout, RoomKind::Rig, RoomKind::Animacion, RoomKind::Interp, RoomKind::Exportar],
     },
     RoomSet { id: "mg", name: "Motion graphics", rooms: &[RoomKind::Layout, RoomKind::Interp, RoomKind::Comp, RoomKind::Exportar] },
-    RoomSet { id: "stopmotion", name: "Stop Motion", rooms: &[RoomKind::Layout, RoomKind::StopMotion, RoomKind::Timing, RoomKind::Exportar] },
+    RoomSet { id: "stopmotion", name: "Stop Motion", rooms: &[RoomKind::StopMotion, RoomKind::Timing, RoomKind::Exportar] },
 ];
 
 pub(crate) fn room_set(id: &str) -> &'static RoomSet {
@@ -498,6 +498,8 @@ pub(crate) enum Slot {
     Layers,
     /// Abajo a la derecha.
     Props,
+    /// Encima de Capas: la vista previa, en los tipos de trabajo y salas que la traen.
+    Monitor,
     /// Sala Stop Motion: columna izquierda.
     SmLeft,
     /// Sala Stop Motion: el centro.
@@ -510,13 +512,14 @@ pub(crate) enum Slot {
 
 impl Slot {
     #[allow(dead_code)]
-    pub(crate) const ALL: [Slot; 8] = [Slot::Main, Slot::Time, Slot::Layers, Slot::Props, Slot::SmLeft, Slot::SmStage, Slot::SmRight, Slot::SmBottom];
+    pub(crate) const ALL: [Slot; 9] = [Slot::Main, Slot::Time, Slot::Layers, Slot::Props, Slot::Monitor, Slot::SmLeft, Slot::SmStage, Slot::SmRight, Slot::SmBottom];
     pub(crate) fn id(self) -> &'static str {
         match self {
             Slot::Main => "main",
             Slot::Time => "time",
             Slot::Layers => "layers",
             Slot::Props => "props",
+            Slot::Monitor => "monitor",
             Slot::SmLeft => "sm_left",
             Slot::SmStage => "sm_stage",
             Slot::SmRight => "sm_right",
@@ -529,17 +532,54 @@ impl Slot {
     }
 }
 
+/// La disposición depende del tipo de trabajo (`set`, el id de un `RoomSet`) y de la sala: una misma sala puede verse
+/// distinta en cada tipo.
 impl RoomKind {
-    /// Los huecos que tiene la sala.
-    pub(crate) fn slots(self) -> &'static [Slot] {
-        match self {
-            RoomKind::StopMotion => &[Slot::SmLeft, Slot::SmStage, Slot::SmRight, Slot::SmBottom, Slot::Layers, Slot::Props],
-            RoomKind::Story => &[Slot::Main, Slot::Time, Slot::Layers, Slot::Props],
-            _ => &[Slot::Main, Slot::Time, Slot::Layers, Slot::Props],
+    /// ¿El tipo de trabajo trae la vista previa encima de Capas en esta sala? La sala Stop Motion tiene su escenario.
+    fn has_monitor(self, set: &str) -> bool {
+        use RoomKind as R;
+        self != R::StopMotion
+            && match set {
+                "story" => matches!(self, R::Story | R::Exportar),
+                "animatic" => self == R::Animatic,
+                "trad" => matches!(self, R::Animacion | R::Limpieza | R::Color),
+                "cutout" | "mg" => true,
+                "stopmotion" => matches!(self, R::Timing | R::Exportar),
+                _ => false,
+            }
+    }
+    /// Los huecos que trae de fábrica la sala en ese tipo de trabajo.
+    pub(crate) fn slots(self, set: &str) -> Vec<Slot> {
+        if self == RoomKind::StopMotion {
+            return vec![Slot::SmLeft, Slot::SmStage, Slot::SmRight, Slot::SmBottom, Slot::Layers, Slot::Props];
         }
+        let mut v = vec![Slot::Main, Slot::Layers, Slot::Props];
+        // En animación tradicional, la sala Dibujo no tiene línea de tiempo.
+        if !(set == "trad" && self == RoomKind::Dibujo) {
+            v.push(Slot::Time);
+        }
+        if self.has_monitor(set) {
+            v.push(Slot::Monitor);
+        }
+        v
+    }
+    /// La definición de la sala con lo que cambia en ese tipo de trabajo: dónde va el tiempo, su alto y la herramienta.
+    pub(crate) fn def_in(self, set: &str) -> RoomDef {
+        let mut d = self.def();
+        match self.default_editor(set, Slot::Time) {
+            Editor::PanelTimeline => (d.tl_horizontal, d.tl_h) = (true, 280.0),
+            Editor::Montage if set == "mg" || set == "cutout" => (d.tl_horizontal, d.tl_h) = (true, d.tl_h.max(230.0)),
+            Editor::SmStrip => (d.tl_horizontal, d.tl_h) = (true, 270.0),
+            _ => {}
+        }
+        if set == "trad" && self == RoomKind::Animacion {
+            d.tool = Some(Tool::Brush);
+        }
+        d
     }
     /// El editor que la sala pone por defecto en cada hueco (el preset de la sala).
-    pub(crate) fn default_editor(self, slot: Slot) -> Editor {
+    pub(crate) fn default_editor(self, set: &str, slot: Slot) -> Editor {
+        use RoomKind as R;
         match slot {
             Slot::Main => {
                 if self.def().story {
@@ -548,14 +588,19 @@ impl RoomKind {
                     Editor::Viewer
                 }
             }
-            // Interpolación y Composición 3D son de motion graphics: su tiempo es la línea de tiempo de montaje.
-            // La sala Animatic usa la línea de tiempo de montaje y el visor estándar; la línea de tiempo del storyboard (planos,
-            // transiciones y cámara) se puede elegir en su selector.
-            Slot::Time if matches!(self, RoomKind::Interp | RoomKind::Comp | RoomKind::Animatic) => Editor::Montage,
-            Slot::Time if self == RoomKind::Story => Editor::PanelTimeline,
-            Slot::Time => Editor::Timeline,
+            Slot::Time => match (set, self) {
+                (_, R::Story) | ("story", R::Exportar) => Editor::PanelTimeline,
+                ("mg", _) | ("cutout", R::Animacion) => Editor::Montage,
+                ("stopmotion", R::Timing | R::Exportar) => Editor::SmStrip,
+                // Interpolación y Composición 3D son de motion graphics: su tiempo es la línea de tiempo de montaje.
+                // La sala Animatic usa la de montaje y el visor estándar; la del storyboard (planos, transiciones y
+                // cámara) se puede elegir en su selector.
+                (_, R::Interp | R::Comp | R::Animatic) => Editor::Montage,
+                _ => Editor::Timeline,
+            },
             Slot::Layers => Editor::Layers,
             Slot::Props => Editor::RoomProps,
+            Slot::Monitor => Editor::Preview,
             Slot::SmLeft => Editor::SmXSheet,
             Slot::SmStage => Editor::SmStage,
             Slot::SmRight => Editor::Camera,

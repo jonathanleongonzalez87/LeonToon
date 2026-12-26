@@ -737,6 +737,11 @@ impl LeonApp {
                 project.layers.insert(0, l);
             }
         }
+        // Para capturas: LEONTOON_TIPO=<id de conjunto de salas> cambia el tipo de trabajo del proyecto de arranque.
+        if let Ok(id) = std::env::var("LEONTOON_TIPO") {
+            project.room_set = room_set(&id).id.into();
+            project.rooms = start::tabs_for_set(&id);
+        }
         // Para pruebas y capturas: LEONTOON_SALA=<nombre de sala> abre esa sala.
         let room_idx = std::env::var("LEONTOON_SALA")
             .ok()
@@ -1178,8 +1183,16 @@ impl LeonApp {
         self.finish_gesture();
         self.playing = false;
         self.room_idx = i;
-        let def = self.room_kind().def();
+        let set = self.set_id();
+        let def = self.room_kind().def_in(set);
         self.xs_horizontal = def.tl_horizontal;
+        // La tira del storyboard no sigue sonando fuera de su sala.
+        self.story_playing = false;
+        // Animación en bruto (tradicional): papel cebolla a la vista y la prueba en bucle.
+        if set == "trad" && self.room_kind() == RoomKind::Animacion {
+            self.onion = true;
+            self.loop_play = true;
+        }
         self.hud_pop = std::env::var("LEONTOON_POP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if let Some(t) = def.tool {
             self.obj_mode = false;

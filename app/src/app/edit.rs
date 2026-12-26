@@ -451,7 +451,7 @@ impl LeonApp {
     }
 
     pub(super) fn toggle_play(&mut self) {
-        if self.room_kind() == RoomKind::Story {
+        if self.story_time() {
             self.toggle_story_play();
             return;
         }
@@ -483,7 +483,7 @@ impl LeonApp {
     }
 
     pub(super) fn advance_playback(&mut self, ctx: &egui::Context) {
-        if self.room_kind() == RoomKind::Story {
+        if self.story_time() {
             self.advance_story(ctx);
             return;
         }

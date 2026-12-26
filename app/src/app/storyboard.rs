@@ -745,9 +745,9 @@ impl LeonApp {
         });
     }
 
-    /// El cuadro de la cabeza de reproducción: en la sala Storyboard el de la tira (segundos), en las demás el cuadro actual.
+    /// El cuadro de la cabeza de reproducción: con la tira del storyboard el suyo (segundos), en las demás el cuadro actual.
     pub(super) fn head_frame(&self) -> u32 {
-        if self.room_kind() == RoomKind::Story {
+        if self.story_time() {
             (self.sbt_t.max(0.0) * self.project.fps.max(1) as f32).floor() as u32
         } else {
             self.frame

@@ -67,7 +67,7 @@ impl LeonApp {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.spacing_mut().slider_width = 64.0;
             // El selector de editor del hueco principal vive en la cabecera de herramienta (si la sala tiene ese hueco).
-            if self.room_kind().slots().contains(&Slot::Main) {
+            if self.has_slot(Slot::Main) {
                 self.slot_combo(ui, Slot::Main, 150.0);
                 ui.separator();
             }
@@ -197,8 +197,15 @@ impl LeonApp {
 
     // ---------- Columna derecha ----------
 
-    /// Devuelve la posición vertical donde termina la lista de capas (el borde que se arrastra para repartir la columna).
-    pub(super) fn right_column(&mut self, ui: &mut egui::Ui, rect: Rect) -> f32 {
+    /// Devuelve dónde empieza y dónde termina la lista de capas (su borde de abajo se arrastra para repartir la columna).
+    pub(super) fn right_column(&mut self, ui: &mut egui::Ui, mut rect: Rect) -> (f32, f32) {
+        if self.has_slot(Slot::Monitor) {
+            // La vista previa va arriba, con la proporción del proyecto y sin pasar del 30 % de la columna.
+            let natural = UiScale::AREA_HEADER + 16.0 + (rect.width() - 16.0) * self.project.height as f32 / self.project.width.max(1) as f32;
+            let mh = natural.min(rect.height() * 0.3).max(100.0);
+            self.draw_slot(ui, Rect::from_min_size(rect.min, Vec2::new(rect.width(), mh)), Slot::Monitor);
+            rect.min.y += mh + 2.0;
+        }
         let rows = self.project.layers.len() as f32;
         let auto = (28.0 + 8.0 + rows * 28.0 + 64.0 + if self.project.in_comp() { 26.0 } else { 0.0 }).min(rect.height() * 0.45).max(150.0);
         // La persona puede fijar el alto de la lista de capas; las propiedades se quedan con al menos 120 px.
@@ -207,7 +214,7 @@ impl LeonApp {
         let pr = Rect::from_min_max(Pos2::new(rect.min.x, lr.max.y + 2.0), rect.max);
         self.draw_slot(ui, lr, Slot::Layers);
         self.draw_slot(ui, pr, Slot::Props);
-        lr.max.y
+        (lr.min.y, lr.max.y)
     }
 
     /// La lista de capas con sus botones (sin cabecera: sirve para el área de capas y para el editor «Capas»).
@@ -606,6 +613,12 @@ impl LeonApp {
             }
             RightKind::Palettes => self.palette_panel(ui),
             RightKind::Interp => {
+                // En motion graphics las curvas van a la vista, encima de las claves.
+                if self.set_id() == "mg" {
+                    panel_header(ui, "Curvas de la capa");
+                    self.curves_panel(ui);
+                    ui.add_space(6.0);
+                }
                 panel_header(ui, "Claves de la capa");
                 self.anim_panel(ui);
                 ui.add_space(6.0);
@@ -975,14 +988,19 @@ impl LeonApp {
     }
 
     pub(super) fn preview_panel(&mut self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
-        let h = w * self.project.height as f32 / self.project.width as f32;
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+        // Entera dentro del hueco: a lo ancho, o más chica y centrada si no cabe de alto.
+        let full = ui.available_width();
+        let ratio = self.project.height as f32 / self.project.width.max(1) as f32;
+        let room_h = ui.clip_rect().max.y - ui.cursor().min.y - 8.0;
+        let h = (full * ratio).min(room_h.max(40.0));
+        let w = h / ratio;
+        let (line, resp) = ui.allocate_exact_size(Vec2::new(full, h), Sense::click());
+        let rect = Rect::from_center_size(line.center(), Vec2::new(w, h));
         let painter = ui.painter_at(rect);
         let z = w / self.project.width as f32;
         let fps = self.project.fps.max(1);
-        // En la sala Storyboard se ve el plano que está bajo la cabeza de la línea de tiempo, con su transición.
-        let shot = if self.room_kind() == RoomKind::Story { crate::animatic::locate(&self.project.storyboard, fps, self.head_frame()) } else { None };
+        // Con la tira del storyboard se ve el plano que está bajo su cabeza, con su transición.
+        let shot = if self.story_time() { crate::animatic::locate(&self.project.storyboard, fps, self.head_frame()) } else { None };
         match shot {
             Some(shot) => self.paint_story_shot(&painter, rect, &shot),
             None => self.paint_scene(&painter, rect.min, z, self.frame, false, false),

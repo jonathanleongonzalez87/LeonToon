@@ -303,7 +303,7 @@ impl LeonApp {
     /// Ctrl + Mayús + D (como en el software profesional de motion graphics): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté,
     /// mientras la sala tenga la línea de tiempo de montaje y no se esté escribiendo en un campo. No activa la cuchilla.
     pub(super) fn mt_split_key(&mut self, ctx: &egui::Context) -> bool {
-        if self.slot_editor(Slot::Time) != Editor::Montage || self.room_kind().slots().iter().all(|s| *s != Slot::Time) || ctx.wants_keyboard_input() {
+        if self.slot_editor(Slot::Time) != Editor::Montage || !self.has_slot(Slot::Time) || ctx.wants_keyboard_input() {
             return false;
         }
         use egui::{Key, Modifiers};
@@ -317,7 +317,7 @@ impl LeonApp {
     /// Teclas de la línea de tiempo de montaje, con el puntero encima: A, P, S, R y T muestran esa propiedad (Mayús suma),
     /// U las animadas y F4 alterna las columnas. Devuelve true si se usó alguna.
     pub(super) fn mt_keys(&mut self, ctx: &egui::Context) -> bool {
-        if self.hover_area != 2 || self.slot_editor(Slot::Time) != Editor::Montage || self.room_kind().slots().iter().all(|s| *s != Slot::Time) {
+        if self.hover_area != 2 || self.slot_editor(Slot::Time) != Editor::Montage || !self.has_slot(Slot::Time) {
             return false;
         }
         use egui::{Key, Modifiers};
