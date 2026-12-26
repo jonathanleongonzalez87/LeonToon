@@ -157,11 +157,19 @@ Dibujar o rotoscopiar dentro del video; velocidad, bucle e invertir; WebM, MKV u
 - Al rehacer el animatic, las capas de video quedan por encima de los clips (no con los audios, al fondo).
 - El sonido de un video sale solo de la caché: sin el WAV no se usa el original.
 
+## Notas de V2
+- Las barras de una pareja se cambian solo con `Project::trim_layer_in`, `trim_layer_out`, `shift_layer` y `split_layers` (en lugar del `sync_link` del diseño). Manda el video: el sonido copia su entrada, salida y recorte.
+- Un gesto del ratón es un solo paso de Deshacer (antes, arrastrar una barra dejaba uno intermedio).
+- La papelera de la caché es `video\_papelera\<fecha>\`; se purga al arrancar el programa.
+
 ## Deuda para los próximos ciclos
-- La línea de tiempo horizontal y «Entrada» del panel recortan también las capas de audio (usan `trim_in`); V2 (enlace) debe usar el mismo camino.
+- La marca de enlace solo sale en la lista de capas, no en las filas de la línea de tiempo de montaje.
+- Precomponer solo una de las dos capas enlazadas deja el enlace sin efecto mientras estén en composiciones distintas; si se vuelven a juntar, la primera edición las iguala al video.
+- «Localizar video…» necesita la capa de video: un sonido cuyo video se borró no se puede volver a preparar.
+- La papelera de la caché no cuenta para el límite de 5 GB: hasta que se purga (7 días), el disco puede ocupar más.
 - Con fusión, inclinación o precomposición, los cuadros siguientes se precargan en otro hilo, pero la escena se compone en la CPU en el hilo de la interfaz (~14 ms por cuadro a 1080p medidos, sin contar la subida de la textura).
 - Cambiar los fps del proyecto no recorta la salida de las capas de video hasta el siguiente deshacer o al abrir; se mantiene el último cuadro.
-- Si la app se mata a la fuerza durante una importación, ffmpeg termina por su cuenta y queda una carpeta `.parcial` (contarla en el vaciado de V2).
+- Si la app se mata a la fuerza durante una importación, ffmpeg termina por su cuenta y queda una carpeta `.parcial`, que «Vaciar caché» retira pasado un día.
 - Exportar a escala reducida muestrea los cuadros de 1920 sin reducirlos antes (puede verse algo de dentado).
 - Audio en una ruta de red fuera de la carpeta del proyecto: suena en la sesión en que se importó, pero al volver a abrir el `.ltoon` no se busca (evita conectar con equipos escritos en un proyecto ajeno).
 - Las rutas de las secuencias Stop Motion de un `.ltoon` pueden apuntar a la red (comportamiento anterior, sin revisar en esta tarea).
