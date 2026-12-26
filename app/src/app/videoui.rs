@@ -505,6 +505,10 @@ impl LeonApp {
                     self.video.preparing = None;
                     self.video.failed.clear();
                     self.audio.failed.clear();
+                    // El sonido leído antes puede ser el de la extracción vieja.
+                    if let Some(root) = media::cache_root() {
+                        self.audio.cache.forget_under(&root);
+                    }
                     self.audio.mix = None;
                     self.say(t);
                 }
@@ -660,7 +664,7 @@ mod tests {
 
     #[test]
     fn the_fps_question_tells_how_long_each_way_lasts_and_what_happens_to_the_sound() {
-        let info = Info { duration: 2.0, fps: 30.0, width: 320, height: 180, has_audio: true };
+        let info = Info { duration: 2.0, fps: 30.0, width: 320, height: 180, has_audio: true, video_start: 0.0 };
         let (keep, per) = fps_choices(&info, 24);
         assert_eq!((keep.0.as_str(), per.0.as_str()), ("Conservar duración (2,0 s)", "Cuadro por cuadro (2,5 s)"));
         assert!(keep.1.contains("El sonido no cambia") && per.1.contains("más lento") && per.1.contains("sin cambiar el tono"));

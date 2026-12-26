@@ -139,6 +139,11 @@ impl Cache {
         self.map.get(p)
     }
 
+    /// Olvida los audios leídos de una carpeta (sus archivos se volvieron a generar).
+    pub fn forget_under(&mut self, dir: &Path) {
+        self.map.retain(|p, _| !p.starts_with(dir));
+    }
+
     /// El audio de esa ruta: del caché o leyéndolo.
     pub fn load(&mut self, p: &Path) -> Result<&Entry, String> {
         if !self.map.contains_key(p) {

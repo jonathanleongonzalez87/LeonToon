@@ -23,8 +23,11 @@ pub const MAX_CACHE_BYTES: u64 = 5 << 30;
 pub const MAX_SIDE: u32 = 1920;
 /// Lo que se espera a ffprobe antes de darlo por colgado.
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-/// Versión del formato de la caché: cambiarla obliga a extraer de nuevo.
+/// Parte de la huella: cambiarla deja sin caché a los proyectos guardados.
 const FORMAT: u32 = 1;
+/// Versión de lo que se saca del video (2: el sonido conserva su desfase con la imagen). Va en la caché y no en la huella, así
+/// los proyectos guardados encuentran su carpeta y la vuelven a preparar.
+const EXTRACTION: u32 = 2;
 const META: &str = "meta.json";
 const AUDIO: &str = "audio.wav";
 
@@ -161,6 +164,8 @@ pub struct Info {
     pub width: u32,
     pub height: u32,
     pub has_audio: bool,
+    /// Segundos desde el comienzo del archivo hasta el primer cuadro (la imagen puede empezar después que el sonido).
+    pub video_start: f64,
 }
 
 fn ratio(s: &str) -> Option<f64> {
@@ -178,7 +183,9 @@ pub fn parse_probe(json: &[u8]) -> Result<Info, String> {
     let fps = video["avg_frame_rate"].as_str().and_then(ratio).or_else(|| video["r_frame_rate"].as_str().and_then(ratio)).ok_or_else(bad)?;
     let duration = v["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok()).filter(|d| d.is_finite() && *d > 0.0).ok_or_else(bad)?;
     let side = |k: &str| video[k].as_u64().unwrap_or(0).min(16_384) as u32;
-    Ok(Info { duration, fps, width: side("width"), height: side("height"), has_audio: streams.iter().any(|s| s["codec_type"] == "audio") })
+    let start = |x: &serde_json::Value| x["start_time"].as_str().and_then(|s| s.parse::<f64>().ok()).filter(|t| t.is_finite());
+    let video_start = (start(video).unwrap_or(0.0) - start(&v["format"]).unwrap_or(0.0)).clamp(0.0, MAX_SECS);
+    Ok(Info { duration, fps, width: side("width"), height: side("height"), has_audio: streams.iter().any(|s| s["codec_type"] == "audio"), video_start })
 }
 
 fn command(exe: &Path) -> Command {
@@ -210,7 +217,7 @@ fn input_args(src: &Path) -> Vec<OsString> {
 pub fn probe(ffprobe: &Path, src: &Path) -> Result<Info, String> {
     check_source(src)?;
     let mut cmd = command(ffprobe);
-    cmd.args(["-v", "error", "-print_format", "json", "-show_entries", "format=duration:stream=codec_type,avg_frame_rate,r_frame_rate,width,height"]).args(input_args(src));
+    cmd.args(["-v", "error", "-print_format", "json", "-show_entries", "format=duration,start_time:stream=codec_type,start_time,avg_frame_rate,r_frame_rate,width,height"]).args(input_args(src));
     let (ok, out) = output_within(cmd, PROBE_TIMEOUT).map_err(|e| {
         log(&format!("ffprobe {}: {e}", src.display()));
         "No se pudo leer el video: comprueba que ffmpeg está bien instalado («winget install Gyan.FFmpeg») y que el archivo se abre".to_string()
@@ -292,15 +299,18 @@ pub fn frames_args(src: &Path, dir: &Path, fps: Option<u32>) -> Vec<OsString> {
     a
 }
 
-/// El sonido como WAV estéreo de 48 kHz, estirado o encogido si `tempo` no es 1.
-pub fn audio_args(src: &Path, out: &Path, tempo: f64) -> Option<Vec<OsString>> {
-    let filter = atempo_chain(tempo)?;
+/// El sonido como WAV estéreo de 48 kHz, estirado o encogido si `tempo` no es 1. El WAV empieza en el segundo `from` del archivo:
+/// lo que suene antes se recorta y, si el sonido empieza después, se rellena con silencio.
+pub fn audio_args(src: &Path, out: &Path, tempo: f64, from: f64) -> Option<Vec<OsString>> {
+    let mut filter = format!("aresample=48000:async=1:first_pts={}", (from * 48_000.0).round() as i64);
+    let stretch = atempo_chain(tempo)?;
+    if (tempo - 1.0).abs() > 1e-6 {
+        filter = format!("{filter},{stretch}");
+    }
     let mut a: Vec<OsString> = ["-nostdin", "-v", "error"].map(OsString::from).to_vec();
     a.extend(input_args(src));
     a.extend(["-map", "0:a:0", "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le"].map(OsString::from));
-    if (tempo - 1.0).abs() > 1e-6 {
-        a.extend([OsString::from("-af"), filter.into()]);
-    }
+    a.extend([OsString::from("-af"), filter.into()]);
     a.extend(["-t", &(MAX_SECS / tempo.min(1.0)).ceil().to_string(), "-progress", "pipe:1"].map(OsString::from));
     a.push(out.into());
     Some(a)
@@ -385,7 +395,7 @@ pub fn cached(root: &Path, key: &str) -> Option<Meta> {
     }
     let dir = root.join(key);
     let meta: Meta = serde_json::from_slice(&std::fs::read(dir.join(META)).ok()?).ok()?;
-    let complete = meta.version == FORMAT && meta.frames > 0 && meta.files.iter().all(|(n, size)| std::fs::metadata(dir.join(n)).map_or(false, |m| m.len() == *size));
+    let complete = meta.version == EXTRACTION && meta.frames > 0 && meta.files.iter().all(|(n, size)| std::fs::metadata(dir.join(n)).map_or(false, |m| m.len() == *size));
     complete.then_some(meta)
 }
 
@@ -574,12 +584,15 @@ fn fill(ffmpeg: &Path, dir: &Path, src: &Path, info: &Info, opt: Options, expect
         progress.set_phase("Sacando el sonido");
         progress.set(share);
         let tempo = if opt.per_frame { opt.base_fps as f64 / opt.rate(info) as f64 } else { 1.0 };
-        let args = audio_args(src, &dir.join(AUDIO), tempo).ok_or("No se puede ajustar la velocidad del sonido de este video")?;
+        // Cuadro por cuadro, la línea de tiempo empieza en el primer cuadro; conservando la duración, en el comienzo del archivo
+        // (si la imagen tarda, su primer cuadro se repite).
+        let from = if opt.per_frame { info.video_start } else { 0.0 };
+        let args = audio_args(src, &dir.join(AUDIO), tempo, from).ok_or("No se puede ajustar la velocidad del sonido de este video")?;
         run_ffmpeg(ffmpeg, args, progress, |_| {})?;
         files.push((AUDIO.into(), std::fs::metadata(dir.join(AUDIO)).map_err(|_| "No se pudo sacar el sonido del video")?.len()));
     }
     let (width, height) = image::image_dimensions(dir.join(frame_file(0))).map_err(|e| cache_error(std::io::Error::other(e)))?;
-    let meta = Meta { version: FORMAT, frames, width, height, audio: info.has_audio, files };
+    let meta = Meta { version: EXTRACTION, frames, width, height, audio: info.has_audio, files };
     std::fs::write(dir.join(META), serde_json::to_vec(&meta).map_err(|e| e.to_string())?).map_err(cache_error)?;
     Ok(meta)
 }
@@ -724,7 +737,7 @@ pub mod tests {
     #[test]
     fn ffmpeg_only_reads_local_files_through_argument_lists() {
         let src = Path::new("C:/mis videos/toma 1.mp4");
-        for args in [frames_args(src, Path::new("C:/cache/100%"), Some(24)), audio_args(src, Path::new("C:/cache/audio.wav"), 0.8).unwrap()] {
+        for args in [frames_args(src, Path::new("C:/cache/100%"), Some(24)), audio_args(src, Path::new("C:/cache/audio.wav"), 0.8, 0.0).unwrap()] {
             let a: Vec<String> = args.iter().map(|s| s.to_string_lossy().into_owned()).collect();
             let i = a.iter().position(|s| s == "-i").unwrap();
             assert_eq!(a[i - 4..i], ["-protocol_whitelist", "file", "-f", "mov"]);
@@ -732,11 +745,11 @@ pub mod tests {
         }
         let v = frames_args(src, Path::new("C:/cache/100%"), None);
         assert!(v.iter().any(|a| a == "passthrough") && v.last().unwrap().to_string_lossy().contains("100%%"));
-        assert!(audio_args(src, Path::new("a.wav"), 0.8).unwrap().iter().any(|a| a == "atempo=0.800000"));
-        assert!(!audio_args(src, Path::new("a.wav"), 1.0).unwrap().iter().any(|a| a == "-af"));
+        assert!(audio_args(src, Path::new("a.wav"), 0.8, 0.5).unwrap().iter().any(|a| a == "aresample=48000:async=1:first_pts=24000,atempo=0.800000"));
+        assert!(audio_args(src, Path::new("a.wav"), 1.0, 0.0).unwrap().iter().any(|a| a == "aresample=48000:async=1:first_pts=0"));
         assert_eq!(atempo_chain(0.2).unwrap(), "atempo=0.5,atempo=0.5,atempo=0.800000");
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert!(atempo_chain(bad).is_none() && audio_args(src, Path::new("a.wav"), bad).is_none(), "{bad}");
+            assert!(atempo_chain(bad).is_none() && audio_args(src, Path::new("a.wav"), bad, 0.0).is_none(), "{bad}");
         }
         assert_eq!(atempo_chain(5.0).unwrap(), "atempo=2.0,atempo=2.0,atempo=1.250000");
     }
@@ -765,7 +778,7 @@ pub mod tests {
 
     #[test]
     fn too_long_videos_and_a_full_cache_are_rejected() {
-        let info = Info { duration: 10.0, fps: 30.0, width: 1920, height: 1080, has_audio: true };
+        let info = Info { duration: 10.0, fps: 30.0, width: 1920, height: 1080, has_audio: true, video_start: 0.0 };
         assert_eq!(check_limits(&info, 24.0, 0), Ok(240));
         assert!(check_limits(&Info { duration: 370.0, ..info }, 24.0, 0).unwrap_err().text().contains("dura 6 min 10 s y el máximo es 5 min"));
         assert!(check_limits(&Info { duration: 160.0, ..info }, 60.0, 0).unwrap_err().text().contains("9600 cuadros"));
@@ -806,6 +819,74 @@ pub mod tests {
         assert!(cached(&root, &a.key).is_none());
         assert!(!extract(&ff, &root, &src, &info, keep(24), &p).unwrap().from_cache);
         assert_eq!(std::fs::read_dir(root.join("_papelera")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Segundo en el que empieza a sonar un WAV de 16 bits estéreo a 48 kHz.
+    fn first_sound(wav: &Path) -> f64 {
+        let b = std::fs::read(wav).unwrap();
+        let data = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let at = b[data..].chunks_exact(4).position(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 500).expect("sin sonido");
+        at as f64 / 48_000.0
+    }
+
+    /// Video de 2 s a 30 fps y tono de 2 s, con la imagen o el sonido empezando más tarde.
+    fn make_offset_video(ffmpeg: &Path, out: &Path, video_at: &str, audio_at: &str) {
+        let mut c = command(ffmpeg);
+        c.args(["-y", "-v", "error", "-itsoffset", video_at, "-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=2"]);
+        c.args(["-itsoffset", audio_at, "-f", "lavfi", "-i", "sine=f=440:r=44100:d=2"]);
+        c.args(["-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]).arg(out);
+        assert!(c.status().unwrap().success(), "no se pudo crear el video de prueba");
+    }
+
+    #[test]
+    fn the_sound_keeps_its_delay_from_the_picture() {
+        let Some((ff, fp)) = tools() else { return };
+        let d = temp("desfase");
+        let root = d.join("c");
+        let per = Options { per_frame: true, base_fps: 24 };
+        // Devuelve cuándo empieza a sonar y cuánto dura el sonido extraído.
+        let at = |name: &str, video_at: &str, audio_at: &str, opt: Options| {
+            let src = d.join(name);
+            if !src.exists() {
+                make_offset_video(&ff, &src, video_at, audio_at);
+            }
+            let info = probe(&fp, &src).unwrap();
+            let done = extract(&ff, &root, &src, &info, opt, &Progress::default()).unwrap();
+            let wav = audio_path(&root, &done.key);
+            (first_sound(&wav), crate::audio::decode(&wav).unwrap().secs() as f64)
+        };
+        // El sonido empieza 0,977 s después que la imagen; cuadro por cuadro (30 en 24) el desfase se estira con ella.
+        let (s, _) = at("tarde.mp4", "0", "0.977", keep(24));
+        assert!((s - 0.977).abs() < 0.04, "conservar: {s}");
+        let (s, _) = at("tarde.mp4", "0", "0.977", per);
+        assert!((s - 0.977 * 1.25).abs() < 0.06, "cuadro por cuadro: {s}");
+        // La imagen empieza 0,5 s después: conservando la duración se ve desde 0 (primer cuadro quieto) y el sonido no cambia;
+        // cuadro por cuadro el primer cuadro es el de 0,5 s, así que el sonido anterior se recorta.
+        let (s, len) = at("imagen.mp4", "0.5", "0", keep(24));
+        assert!(s < 0.05 && (len - 2.0).abs() < 0.08, "conservar: {s} {len}");
+        let (s, len) = at("imagen.mp4", "0.5", "0", per);
+        assert!(s < 0.05 && (len - 1.5 * 1.25).abs() < 0.08, "cuadro por cuadro: {s} {len}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_cache_from_an_older_extraction_is_done_again_under_the_same_key() {
+        let Some((ff, fp)) = tools() else { return };
+        let d = temp("version vieja");
+        let root = d.join("c");
+        let src = d.join("v.mp4");
+        make_video(&ff, &src, 24, true);
+        let info = probe(&fp, &src).unwrap();
+        let first = extract(&ff, &root, &src, &info, keep(24), &Progress::default()).unwrap();
+        let folder = root.join(&first.key);
+        let meta = folder.join(META);
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+        json["version"] = 1.into();
+        std::fs::write(&meta, serde_json::to_vec(&json).unwrap()).unwrap();
+        assert!(cached(&root, &first.key).is_none());
+        let again = extract(&ff, &root, &src, &info, keep(24), &Progress::default()).unwrap();
+        assert!(!again.from_cache && again.key == first.key);
         let _ = std::fs::remove_dir_all(d);
     }
 
