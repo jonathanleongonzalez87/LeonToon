@@ -596,7 +596,7 @@ mod tests {
         video.video = Some(VideoRef { path: "C:/no/existe.mp4".into(), rel: None, name: "v".into(), audio: false, key: "0".repeat(32), frames: 40, start: 0, rate: 24.0, base_fps: 24, per_frame: false });
         let mut audio = Layer::new("audio");
         audio.kind = LayerKind::Audio;
-        audio.audio = Some(AudioRef { path: "C:/no/existe.wav".into(), rel: None, name: "a".into(), offset: 0.0, params: Default::default(), video_key: None, picked: false });
+        audio.audio = Some(AudioRef { path: "C:/no/existe.wav".into(), rel: None, name: "a".into(), offset: 0.0, params: Default::default(), video_key: None, picked: false, source: None });
         for mut layer in [Layer::new("dibujo"), video, audio] {
             let name = layer.name.clone();
             layer.in_f = 4;

@@ -607,6 +607,7 @@ fn publish(root: &Path, part: &Path, key: &str) -> Result<(), String> {
             return Ok(());
         }
         let bin = trash_day(root, std::time::SystemTime::now())?;
+        log(&format!("Caché de video: {key} incompleta, a la papelera"));
         let stamp = nanos(std::time::SystemTime::now());
         std::fs::rename(&dest, bin.join(format!("{key}-{stamp}"))).map_err(cache_error)?;
     }

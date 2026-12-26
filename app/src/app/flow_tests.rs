@@ -86,7 +86,7 @@ fn rich_project() -> Project {
         let mut l = Layer::new(format!("Capa {k:?}"));
         l.kind = k;
         if k == LayerKind::Audio {
-            l.audio = Some(crate::model::AudioRef { path: "C:/no/existe/voz.wav".into(), rel: Some("audio/voz.wav".into()), name: "voz".into(), offset: 0.75, params: crate::model::AudioParams { gain_db: -4.5, pan: 0.3, eq_lo: 2.0, reverb: 0.2, ..Default::default() }, video_key: None, picked: false });
+            l.audio = Some(crate::model::AudioRef { path: "C:/no/existe/voz.wav".into(), rel: Some("audio/voz.wav".into()), name: "voz".into(), offset: 0.75, params: crate::model::AudioParams { gain_db: -4.5, pan: 0.3, eq_lo: 2.0, reverb: 0.2, ..Default::default() }, video_key: None, picked: false, source: None });
             l.tracks.set(crate::tracks::Prop::Gain, 5, [-10.0, 0.0], crate::model::Interp::Linear);
             l.tracks.set(crate::tracks::Prop::Mute, 9, [1.0, 0.0], crate::model::Interp::Step);
         }

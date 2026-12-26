@@ -847,6 +847,25 @@ pub struct AudioRef {
     /// El archivo lo eligió la persona en esta sesión (no se guarda): solo entonces se admite una ruta de red.
     #[serde(skip)]
     pub picked: bool,
+    /// En el sonido de un video: cómo se sacó, para rehacer la caché aunque su capa de video ya no esté.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VideoSource>,
+}
+
+/// Lo que, con la ruta del video, permite volver a sacar su caché igual que al importarlo.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct VideoSource {
+    pub per_frame: bool,
+    pub rate: f32,
+    pub base_fps: u32,
+}
+
+impl AudioRef {
+    /// El video del que sale este sonido, con lo justo para rehacer su caché (sin cuadros contados).
+    pub fn video_ref(&self) -> Option<VideoRef> {
+        let (key, s) = (self.video_key.clone()?, self.source?);
+        Some(VideoRef { path: self.path.clone(), rel: self.rel.clone(), name: self.name.clone(), key, per_frame: s.per_frame, rate: s.rate, base_fps: s.base_fps, audio: true, ..Default::default() })
+    }
 }
 
 /// El video de una capa de video (ni los cuadros ni el sonido se guardan en el proyecto: salen de la caché).
@@ -1318,6 +1337,10 @@ impl Layer {
         if self.video.as_ref().map_or(false, |v| !ok(v)) {
             self.video = None;
         }
+        if let Some(a) = self.audio.as_mut() {
+            let fine = |s: &VideoSource| (1.0..=120.0).contains(&s.rate) && (1..=120).contains(&s.base_fps);
+            a.source = a.source.filter(fine);
+        }
         if self.audio.as_ref().and_then(|a| a.video_key.as_deref()).map_or(false, |k| !crate::media::valid_key(k)) {
             self.audio = None;
         }
@@ -1503,10 +1526,25 @@ fn mirror_video(layers: &mut [Layer], v: usize) {
     }
 }
 
-fn relink_in(layers: &mut [Layer], old: &str, new: &VideoRef, fps: u32) {
-    let mut videos = Vec::new();
+/// La capa de sonido de la capa de video `l`, con su misma barra.
+fn sound_layer(l: &Layer, v: &VideoRef) -> Layer {
+    let mut a = Layer::new(format!("{} (audio)", v.name));
+    a.kind = LayerKind::Audio;
+    let source = Some(VideoSource { per_frame: v.per_frame, rate: v.rate, base_fps: v.base_fps });
+    a.audio = Some(AudioRef { path: v.path.clone(), rel: v.rel.clone(), name: v.name.clone(), video_key: Some(v.key.clone()), source, ..Default::default() });
+    (a.link, a.group, a.in_f, a.out_f) = (l.link, l.group, l.in_f, l.out_f);
+    a
+}
+
+/// Cambia el video en una composición. Si el anterior no tenía sonido y el nuevo sí, se añade su capa debajo, enlazada con
+/// números desde `link`. Devuelve dónde quedaron las capas añadidas, de arriba abajo.
+fn relink_in(layers: &mut Vec<Layer>, old: &str, new: &VideoRef, fps: u32, link: &mut u64) -> Vec<usize> {
+    let (mut videos, mut silent) = (Vec::new(), Vec::new());
     for (i, l) in layers.iter_mut().enumerate() {
         if let Some(v) = l.video.as_mut().filter(|v| v.key == old) {
+            if new.audio && !v.audio {
+                silent.push(i);
+            }
             let start = v.start.min(new.frames.saturating_sub(1));
             *v = VideoRef { start, name: v.name.clone(), ..new.clone() };
             l.clamp_video_out(fps);
@@ -1515,6 +1553,7 @@ fn relink_in(layers: &mut [Layer], old: &str, new: &VideoRef, fps: u32) {
         if l.audio.as_ref().and_then(|a| a.video_key.as_deref()) == Some(old) {
             if let Some(a) = l.audio.as_mut().filter(|_| new.audio) {
                 (a.path, a.rel, a.video_key) = (new.path.clone(), new.rel.clone(), Some(new.key.clone()));
+                a.source = Some(VideoSource { per_frame: new.per_frame, rate: new.rate, base_fps: new.base_fps });
             } else {
                 l.audio = None;
             }
@@ -1529,6 +1568,17 @@ fn relink_in(layers: &mut [Layer], old: &str, new: &VideoRef, fps: u32) {
         }
         mirror_video(layers, v);
     }
+    silent.retain(|&v| partner(layers, v).is_none());
+    // De abajo arriba: añadir una no mueve las que faltan.
+    for &v in silent.iter().rev() {
+        layers[v].link = Some(*link);
+        *link += 1;
+        let Some(video) = layers[v].video.clone() else { continue };
+        let sound = sound_layer(&layers[v], &video);
+        layers.insert(v + 1, sound);
+        mirror_video(layers, v);
+    }
+    silent.iter().enumerate().map(|(k, &v)| v + 1 + k).collect()
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -2445,15 +2495,46 @@ impl Project {
     }
 
     /// Cambia en todo el proyecto el video de huella `old` por `new` (otro sitio u otro archivo). Cada capa conserva su nombre,
-    /// su barra y su recorte en lo que quepa. Si el nuevo no tiene sonido, las capas de sonido se quedan vacías y sin enlace.
-    pub fn relink_video(&mut self, old: &str, new: &VideoRef) {
+    /// su barra y su recorte en lo que quepa. Si el nuevo no tiene sonido, las capas de sonido se quedan vacías y sin enlace;
+    /// si lo tiene y el anterior no, se le añade su capa. Devuelve dónde quedaron las añadidas en la composición abierta.
+    pub fn relink_video(&mut self, old: &str, new: &VideoRef) -> Vec<usize> {
         let fps = self.fps.max(1);
-        relink_in(&mut self.layers, old, new, fps);
+        let mut link = self.next_link();
+        let added = relink_in(&mut self.layers, old, new, fps, &mut link);
         for c in &mut self.comps {
-            relink_in(&mut c.layers, old, new, fps);
+            relink_in(&mut c.layers, old, new, fps, &mut link);
         }
         for level in &mut self.stack {
-            relink_in(&mut level.layers, old, new, fps);
+            relink_in(&mut level.layers, old, new, fps, &mut link);
+        }
+        added
+    }
+
+    /// Los videos de los que sale algo del proyecto, una vez cada huella: nombre de la capa, huella y cómo rehacer su caché. Las
+    /// capas de video van primero; después, los sonidos cuyo video ya no está (sin `source` no hay forma de rehacerlos).
+    pub fn video_sources(&self) -> Vec<(String, String, Option<VideoRef>)> {
+        let comps = self.comps.iter().flat_map(|c| c.layers.iter());
+        let outside = self.stack.iter().flat_map(|l| l.layers.iter());
+        let layers: Vec<&Layer> = self.layers.iter().chain(comps).chain(outside).collect();
+        let videos = layers.iter().filter_map(|l| l.video.as_ref().map(|v| (l.name.clone(), v.key.clone(), Some(v.clone()))));
+        let sounds = layers.iter().filter_map(|l| l.audio.as_ref().and_then(|a| Some((l.name.clone(), a.video_key.clone()?, a.video_ref()))));
+        let mut seen = std::collections::HashSet::new();
+        videos.chain(sounds).filter(|x| seen.insert(x.1.clone())).collect()
+    }
+
+    /// Anota en los sonidos de video lo necesario para rehacerlos, tomado de su capa de video (proyectos que no lo traían).
+    pub fn fill_sound_sources(&mut self) {
+        let sources: std::collections::HashMap<String, VideoSource> = self
+            .video_sources()
+            .into_iter()
+            .filter_map(|(_, key, v)| v.map(|v| (key, VideoSource { per_frame: v.per_frame, rate: v.rate, base_fps: v.base_fps })))
+            .collect();
+        let comps = self.comps.iter_mut().flat_map(|c| c.layers.iter_mut());
+        let outside = self.stack.iter_mut().flat_map(|l| l.layers.iter_mut());
+        for a in self.layers.iter_mut().chain(comps).chain(outside).filter_map(|l| l.audio.as_mut()) {
+            if a.source.is_none() {
+                a.source = a.video_key.as_ref().and_then(|k| sources.get(k)).copied();
+            }
         }
     }
 
@@ -2467,17 +2548,8 @@ impl Project {
         let span = video.span(self.fps);
         let out = at.saturating_add(span - 1);
         l.out_f = Some(out);
-        let link = video.audio.then(|| self.next_link());
-        l.link = link;
-        let sound = video.audio.then(|| {
-            let mut a = Layer::new(format!("{} (audio)", video.name));
-            a.kind = LayerKind::Audio;
-            a.audio = Some(AudioRef { path: video.path.clone(), rel: video.rel.clone(), name: video.name.clone(), video_key: Some(video.key.clone()), ..Default::default() });
-            a.link = link;
-            a.in_f = at;
-            a.out_f = Some(out);
-            a
-        });
+        l.link = video.audio.then(|| self.next_link());
+        let sound = video.audio.then(|| sound_layer(&l, &video));
         l.video = Some(video);
         self.layers.insert(li, l);
         if let Some(a) = sound {
@@ -4026,6 +4098,20 @@ mod animatic_sync_tests {
         let back: Project = serde_json::from_str(&json).unwrap();
         assert_pair(&back, 0, 1);
         assert!(!serde_json::to_string(&Project::demo()).unwrap().contains("\"link\""));
+    }
+
+    #[test]
+    fn relinking_a_silent_video_to_one_with_sound_adds_its_layer() {
+        let mut p = video_project(VideoRef { audio: false, ..video(false, 24.0, 48) });
+        let layers = p.layers.len();
+        let loud = VideoRef { key: "b".repeat(32), ..video(false, 24.0, 48) };
+        assert_eq!(p.relink_video(HUELLA, &loud), vec![1]);
+        assert_eq!(p.layers.len(), layers + 1);
+        assert_pair(&p, 0, 1);
+        assert_eq!(p.layers[1].audio.as_ref().unwrap().video_ref().unwrap().key, loud.key);
+        // Sin capa de video, el sonido sigue sabiendo de dónde sale.
+        p.layers.remove(0);
+        assert!(matches!(&p.video_sources()[..], [(_, k, Some(_))] if *k == loud.key));
     }
 
     #[test]

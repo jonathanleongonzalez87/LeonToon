@@ -320,7 +320,13 @@ impl LeonApp {
         }
         if let Some(old) = &job.replace {
             self.checkpoint();
-            self.project.relink_video(old, &v);
+            // Las capas de sonido nuevas empujan a las de debajo.
+            for at in self.project.relink_video(old, &v) {
+                if at <= self.cl {
+                    self.cl += 1;
+                }
+                self.mt.open.insert(at.min(self.mt.open.len()), false);
+            }
             self.video.problems.clear();
             self.video.failed.clear();
             self.say(format!("Video cambiado por «{}»", v.name));
@@ -348,12 +354,12 @@ impl LeonApp {
         self.say("Video y audio separados: cada capa se edita por su cuenta");
     }
 
-    /// El video del que sale la capa `li`: el suyo o, en una capa de sonido, el de la capa de video que use la misma caché.
+    /// El video del que sale la capa `li`: el suyo o, en un sonido, el de la capa de video que use la misma caché o, si ya no
+    /// está, lo que el propio sonido recuerda de él.
     fn video_ref_of(&self, li: usize) -> Option<VideoRef> {
         let l = self.project.layers.get(li)?;
         let wanted = l.video.as_ref().map(|v| &v.key).or_else(|| l.audio.as_ref().and_then(|a| a.video_key.as_ref()))?;
-        let comps = self.project.comps.iter().flat_map(|c| c.layers.iter());
-        self.project.layers.iter().chain(comps).filter_map(|l| l.video.as_ref()).find(|v| &v.key == wanted).cloned()
+        self.project.video_sources().into_iter().find(|x| &x.1 == wanted)?.2
     }
 
     /// Los botones de una capa de video o de su sonido en el panel «Capa».
@@ -400,7 +406,7 @@ impl LeonApp {
                 self.video.problems.clear();
                 self.video.failed.clear();
                 if media::cache_root().map_or(false, |root| media::cached(&root, &new.key).is_none()) {
-                    self.start_regen(vec![(new.name.clone(), new)]);
+                    self.start_regen(vec![(new.name.clone(), new.key.clone(), Some(new))]);
                 }
                 self.say("Video localizado");
             }
@@ -415,7 +421,7 @@ impl LeonApp {
         egui::Window::new("Es otro video").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.label(format!("«{}» no es el mismo archivo que el video «{}» de la capa.", file_name(path), old.name));
-            ui.label("Si lo usas, se prepara de nuevo y las capas pasan a mostrarlo (Deshacer vuelve atrás). Si no tiene sonido, la capa de audio queda vacía.");
+            ui.label("Si lo usas, se prepara de nuevo y las capas pasan a mostrarlo (Deshacer vuelve atrás). Si no tiene sonido, la capa de audio queda vacía; si lo tiene y este no, se añade su capa.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 yes = ui.button("Usar este video").clicked();
@@ -680,20 +686,13 @@ impl LeonApp {
     /// Al abrir un proyecto: se suelta lo del anterior y se revisa en otro hilo la caché de sus videos.
     pub(super) fn video_after_load(&mut self) {
         self.video = State::default();
-        let mut seen = HashSet::new();
-        let videos: Vec<(String, VideoRef)> = self
-            .project
-            .layers
-            .iter()
-            .chain(self.project.comps.iter().flat_map(|c| c.layers.iter()))
-            .filter_map(|l| l.video.clone().map(|v| (l.name.clone(), v)))
-            .filter(|(_, v)| seen.insert(v.key.clone()))
-            .collect();
+        self.project.fill_sound_sources();
+        let videos = self.project.video_sources();
         self.start_regen(videos);
     }
 
-    /// Revisa en otro hilo la caché de esos videos (nombre de la capa y referencia) y rehace la que falte.
-    fn start_regen(&mut self, videos: Vec<(String, VideoRef)>) {
+    /// Revisa en otro hilo la caché de esos videos (los de `Project::video_sources`) y rehace la que falte.
+    fn start_regen(&mut self, videos: Vec<(String, String, Option<VideoRef>)>) {
         let (false, Some(root)) = (videos.is_empty(), media::cache_root()) else { return };
         let base = self.project.base_dir.clone();
         let known = self.ffmpeg.clone().filter(|p| p.is_file());
@@ -703,10 +702,16 @@ impl LeonApp {
         let worker = std::thread::spawn(move || {
             let tools = known.or_else(render::find_ffmpeg).and_then(|f| render::find_ffprobe(&f).map(|fp| (f, fp)));
             // Cancelado, los que faltan también se anotan (ya no se extrae nada).
-            for (name, v) in videos {
-                check_video(&name, &v, base.as_deref(), &root, tools.as_ref(), &p, &|m| {
+            for (name, wanted, v) in videos {
+                let say = |m| {
                     let _ = tx.send(m);
-                });
+                };
+                match v {
+                    Some(v) => check_video(&name, &v, base.as_deref(), &root, tools.as_ref(), &p, &say),
+                    // Un sonido sin su video ni los datos para rehacerlo: solo cabe avisar.
+                    None if media::cached(&root, &wanted).is_none() => say(Checked::Problem(format!("Falta el sonido de «{name}»: importa el video otra vez"))),
+                    None => {}
+                }
             }
         });
         self.video.regen = Some(Regen { progress, rx, worker: Some(worker) });
@@ -1003,6 +1008,48 @@ mod tests {
         app.delete_layer();
         assert!(app.project.video_keys().is_empty());
         assert!(app.cache_keep().contains(&"3".repeat(32)));
+    }
+
+    /// Revisa la caché como al abrir el proyecto y espera a que termine.
+    fn reopen(app: &mut LeonApp) {
+        app.video_after_load();
+        let ctx = egui::Context::default();
+        let started = std::time::Instant::now();
+        while app.video.regen.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(60), "la preparación no termina");
+            std::thread::sleep(Duration::from_millis(20));
+            app.regen_poll(&ctx);
+        }
+    }
+
+    #[test]
+    fn the_sound_of_a_deleted_video_layer_is_still_rebuilt_or_reported() {
+        let Some(tools) = media::tests::tools() else { return };
+        let d = media::tests::temp("sonido solo");
+        let src = d.join("v.mp4");
+        media::tests::make_video(&tools.0, &src, 29, true);
+        let info = media::probe(&tools.1, &src).unwrap();
+        let root = media::cache_root().unwrap();
+        let opt = Options { per_frame: true, base_fps: 24 };
+        let done = media::extract(&tools.0, &root, &src, &info, opt, &Progress::default()).unwrap();
+        let v = VideoRef { rate: opt.rate(&info), per_frame: true, frames: done.frames, ..some_video(&src, done.key.clone()) };
+        let mut app = app_with_pair(v);
+        app.ffmpeg = Some(tools.0.clone());
+        app.delete_layer();
+        // Como al abrir un proyecto guardado.
+        app.project = serde_json::from_str(&serde_json::to_string(&app.project).unwrap()).unwrap();
+        std::fs::remove_dir_all(root.join(&done.key)).unwrap();
+        reopen(&mut app);
+        assert!(media::audio_path(&root, &done.key).is_file(), "el sonido se vuelve a sacar");
+
+        // Un proyecto sin los datos para rehacerlo: se avisa de que falta.
+        std::fs::remove_dir_all(root.join(&done.key)).unwrap();
+        let mut json = serde_json::to_value(&app.project).unwrap();
+        json["layers"][0]["audio"].as_object_mut().unwrap().remove("source");
+        app.project = serde_json::from_value(json).unwrap();
+        reopen(&mut app);
+        assert!(matches!(&app.video.problems[..], [t] if t.contains("sonido") && t.contains("toma")), "{:?}", app.video.problems);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     fn run(v: &VideoRef, root: &Path, tools: Option<&(PathBuf, PathBuf)>) -> Vec<Checked> {
