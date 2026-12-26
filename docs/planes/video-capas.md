@@ -158,7 +158,7 @@ Dibujar o rotoscopiar dentro del video; velocidad, bucle e invertir; WebM, MKV u
 - El sonido de un video sale solo de la caché: sin el WAV no se usa el original.
 
 ## Deuda para los próximos ciclos
-- En la línea de tiempo horizontal y en «Entrada» del panel, recortar una capa de **audio** la desplaza en vez de recortarla (comportamiento anterior): con el video recortado ahí, su audio no acompaña. V2 (enlace) debe usar `trim_in`.
+- La línea de tiempo horizontal y «Entrada» del panel recortan también las capas de audio (usan `trim_in`); V2 (enlace) debe usar el mismo camino.
 - Con fusión, inclinación o precomposición, los cuadros siguientes se precargan en otro hilo, pero la escena se compone en la CPU en el hilo de la interfaz (~14 ms por cuadro a 1080p medidos, sin contar la subida de la textura).
 - Cambiar los fps del proyecto no recorta la salida de las capas de video hasta el siguiente deshacer o al abrir; se mantiene el último cuadro.
 - Si la app se mata a la fuerza durante una importación, ffmpeg termina por su cuenta y queda una carpeta `.parcial` (contarla en el vaciado de V2).
