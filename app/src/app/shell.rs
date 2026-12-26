@@ -457,6 +457,9 @@ impl LeonApp {
             if item(ui, "Importar video…", "") {
                 self.import_video();
             }
+            if item(ui, "Vaciar caché de video…", "") {
+                self.open_empty_cache();
+            }
             ui.separator();
             if item(ui, "Recuperar copia automática…", "") {
                 self.request(ctx, Pending::Recover);

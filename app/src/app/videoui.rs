@@ -37,6 +37,8 @@ struct Import {
     at: u32,
     ffmpeg: PathBuf,
     opt: Options,
+    /// La huella del video que este sustituye («Localizar video…» con otro archivo); sin ella, son capas nuevas.
+    replace: Option<String>,
     /// Lo leído del video; con `ask`, falta elegir qué hacer con sus fps.
     info: Option<Info>,
     ask: bool,
@@ -93,6 +95,33 @@ impl Notice {
     fn blocked(b: &Blocked) -> Notice {
         Notice { text: b.text(), folder: matches!(b, Blocked::Full { .. }).then(media::cache_root).flatten() }
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_stem().map_or_else(|| "Video".to_string(), |s| s.to_string_lossy().to_string())
+}
+
+fn size_text(bytes: u64) -> String {
+    let mb = bytes as f64 / (1u64 << 20) as f64;
+    if mb < 1024.0 {
+        format!("{} MB", mb.ceil())
+    } else {
+        format!("{:.1} GB", mb / 1024.0).replace('.', ",")
+    }
+}
+
+/// Borra lo que lleva una semana en la papelera de la caché, sin frenar el arranque.
+pub(super) fn purge_old_trash() {
+    let Some(root) = media::cache_root() else { return };
+    std::thread::spawn(move || media::purge_trash(&root, std::time::SystemTime::now()));
+}
+
+/// Lo que se muestra antes de vaciar la caché: es exactamente lo que se moverá.
+struct Emptying {
+    root: PathBuf,
+    list: Vec<media::Unused>,
+    used: u64,
+    trash: u64,
 }
 
 /// Un cuadro por leer antes de que haga falta: identificador en la caché, carpeta y archivo.
@@ -153,6 +182,9 @@ pub(super) struct State {
     problems: Vec<String>,
     /// El video cuya caché se está volviendo a sacar.
     preparing: Option<String>,
+    /// El archivo elegido en «Localizar video…» que no es el mismo, a la espera de confirmación.
+    other: Option<(VideoRef, PathBuf)>,
+    emptying: Option<Emptying>,
     loader: Loader,
     tex: HashMap<TexKey, (egui::TextureHandle, u64)>,
     failed: HashSet<TexKey>,
@@ -183,14 +215,14 @@ fn check_video(name: &str, v: &VideoRef, base: Option<&Path>, root: &Path, tools
         return;
     }
     let Some(src) = source else {
-        return say(Checked::Problem(format!("Video no encontrado en la capa «{name}»: vuelve a poner el archivo en su sitio o importa el video otra vez")));
+        return say(Checked::Problem(format!("Video no encontrado en la capa «{name}»: elige la capa y usa «Localizar video…» en el panel")));
     };
     let Some((ffmpeg, ffprobe)) = tools else {
         return say(Checked::Problem(format!("Falta ffmpeg para volver a preparar el video de «{name}»: instálalo con «{INSTALL}» y abre otra vez el proyecto")));
     };
     // El archivo tiene que ser el mismo: si cambió, sus cuadros ya no serían los de la capa.
     if media::fingerprint(&src, v.per_frame, v.rate, v.base_fps).as_deref() != Ok(v.key.as_str()) {
-        return say(Checked::Problem(format!("El video de «{name}» cambió desde que se importó: impórtalo otra vez")));
+        return say(Checked::Problem(format!("El video de «{name}» cambió desde que se importó: elige la capa y usa «Localizar video…» para volver a prepararlo")));
     }
     let cancelled = format!("Se canceló la preparación del video de «{name}»: se hará al volver a abrir el proyecto");
     if progress.cancelled() {
@@ -230,6 +262,12 @@ impl LeonApp {
             return;
         };
         let Some(path) = rfd::FileDialog::new().set_title("Importar video").add_filter("Video MP4 o MOV", &media::EXTENSIONS).pick_file() else { return };
+        let opt = Options { per_frame: false, base_fps: self.project.fps.max(1) };
+        self.start_import(ffmpeg, ffprobe, path, opt, None);
+    }
+
+    /// Lee el video en otro hilo y abre la ventana de importación.
+    fn start_import(&mut self, ffmpeg: PathBuf, ffprobe: PathBuf, path: PathBuf, opt: Options, replace: Option<String>) {
         if let Err(e) = media::check_source(&path) {
             self.say(e);
             return;
@@ -241,15 +279,14 @@ impl LeonApp {
         let (tx, rx) = mpsc::channel();
         let progress = Arc::new(Progress::default());
         progress.set_phase("Leyendo el video");
-        let base_fps = self.project.fps.max(1);
+        let base_fps = opt.base_fps;
         let (tx2, src) = (tx.clone(), path.clone());
         std::thread::spawn(move || {
             let read = media::probe(&ffprobe, &src).map(|info| (info, media::check_import(&info, base_fps, &root)));
             let _ = tx2.send(Msg::Probed(read));
         });
-        let name = path.file_stem().map_or_else(|| "Video".to_string(), |s| s.to_string_lossy().to_string());
-        let opt = Options { per_frame: false, base_fps };
-        self.video.import = Some(Import { src: path, name, at: self.head_frame(), ffmpeg, opt, info: None, ask: false, blocked: Default::default(), progress, tx, rx, worker: None });
+        let name = file_name(&path);
+        self.video.import = Some(Import { src: path, name, at: self.head_frame(), ffmpeg, opt, replace, info: None, ask: false, blocked: Default::default(), progress, tx, rx, worker: None });
     }
 
     fn start_extract(&mut self, per_frame: bool) {
@@ -281,6 +318,14 @@ impl LeonApp {
         if let (Some(e), Some(root)) = (wav, media::cache_root()) {
             self.audio.cache.insert(media::audio_path(&root, &done.key), e);
         }
+        if let Some(old) = &job.replace {
+            self.checkpoint();
+            self.project.relink_video(old, &v);
+            self.video.problems.clear();
+            self.video.failed.clear();
+            self.say(format!("Video cambiado por «{}»", v.name));
+            return;
+        }
         // Nada pudo cambiar mientras tanto (la ventana de importar es modal): la composición y la capa son las del principio.
         self.checkpoint();
         self.lsel.clear();
@@ -289,6 +334,175 @@ impl LeonApp {
         self.video.failed.clear();
         let name = &job.name;
         self.say(if done.audio { format!("Video «{name}» importado, con su capa de audio") } else { format!("Video «{name}» importado. El video no tiene sonido") });
+    }
+
+    // ---------- Enlace, localizar y vaciar la caché ----------
+
+    pub(super) fn separate_linked(&mut self, li: usize) {
+        if self.project.linked(li).is_none() {
+            self.say("Esta capa no está enlazada");
+            return;
+        }
+        self.checkpoint();
+        self.project.unlink(li);
+        self.say("Video y audio separados: cada capa se edita por su cuenta");
+    }
+
+    /// El video del que sale la capa `li`: el suyo o, en una capa de sonido, el de la capa de video que use la misma caché.
+    fn video_ref_of(&self, li: usize) -> Option<VideoRef> {
+        let l = self.project.layers.get(li)?;
+        let wanted = l.video.as_ref().map(|v| &v.key).or_else(|| l.audio.as_ref().and_then(|a| a.video_key.as_ref()))?;
+        let comps = self.project.comps.iter().flat_map(|c| c.layers.iter());
+        self.project.layers.iter().chain(comps).filter_map(|l| l.video.as_ref()).find(|v| &v.key == wanted).cloned()
+    }
+
+    /// Los botones de una capa de video o de su sonido en el panel «Capa».
+    pub(super) fn video_actions(&mut self, ui: &mut egui::Ui) {
+        let linked = self.project.linked(self.cl).is_some();
+        let locatable = self.video_ref_of(self.cl).is_some();
+        if !linked && !locatable {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if linked && pill(ui, "Separar video y audio", false).on_hover_text("Las dos capas dejan de moverse y recortarse juntas").clicked() {
+                self.separate_linked(self.cl);
+            }
+            if locatable && pill(ui, "Localizar video…", false).on_hover_text("Indica dónde está ahora el archivo de este video").clicked() {
+                self.locate_video();
+            }
+        });
+    }
+
+    pub(super) fn locate_video(&mut self) {
+        if self.video.import.is_some() || self.video.regen.is_some() {
+            self.say("Espera a que termine la preparación del video");
+            return;
+        }
+        let Some(old) = self.video_ref_of(self.cl) else {
+            self.say("Elige antes una capa de video");
+            return;
+        };
+        let title = format!("Localizar el video «{}»", old.name);
+        let Some(path) = rfd::FileDialog::new().set_title(title).add_filter("Video MP4 o MOV", &media::EXTENSIONS).pick_file() else { return };
+        self.locate_at(old, path);
+    }
+
+    /// Vuelve a enlazar el video con `path`. Si no es el mismo archivo, se pregunta antes de cambiarlo.
+    fn locate_at(&mut self, old: VideoRef, path: PathBuf) {
+        let found = media::check_source(&path).and_then(|()| media::fingerprint(&path, old.per_frame, old.rate, old.base_fps));
+        match found {
+            Err(e) => self.say(e),
+            Ok(print) if print == old.key => {
+                let rel = self.project.base_dir.as_ref().and_then(|b| path.strip_prefix(b).ok()).map(|r| r.to_string_lossy().to_string());
+                let new = VideoRef { path: path.to_string_lossy().to_string(), rel, name: file_name(&path), ..old.clone() };
+                self.checkpoint();
+                self.project.relink_video(&old.key, &new);
+                self.video.problems.clear();
+                self.video.failed.clear();
+                if media::cache_root().map_or(false, |root| media::cached(&root, &new.key).is_none()) {
+                    self.start_regen(vec![(new.name.clone(), new)]);
+                }
+                self.say("Video localizado");
+            }
+            Ok(_) => self.video.other = Some((old, path)),
+        }
+    }
+
+    /// La ventana que pregunta antes de poner otro archivo en lugar del video.
+    fn other_video_window(&mut self, ctx: &egui::Context) {
+        let Some((old, path)) = &self.video.other else { return };
+        let (mut yes, mut no) = (false, false);
+        egui::Window::new("Es otro video").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(format!("«{}» no es el mismo archivo que el video «{}» de la capa.", file_name(path), old.name));
+            ui.label("Si lo usas, se prepara de nuevo y las capas pasan a mostrarlo (Deshacer vuelve atrás). Si no tiene sonido, la capa de audio queda vacía.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                yes = ui.button("Usar este video").clicked();
+                no = ui.button("Cancelar").clicked();
+            });
+        });
+        if no {
+            self.video.other = None;
+        }
+        if yes {
+            self.replace_video();
+        }
+    }
+
+    fn replace_video(&mut self) {
+        let Some((old, path)) = self.video.other.take() else { return };
+        let Some((ffmpeg, ffprobe)) = self.video_tools() else {
+            self.video.missing_tool = Some(String::new());
+            return;
+        };
+        let opt = Options { per_frame: old.per_frame, base_fps: old.base_fps };
+        self.start_import(ffmpeg, ffprobe, path, opt, Some(old.key));
+    }
+
+    /// Las huellas que no se pueden vaciar: las del proyecto abierto y las que Deshacer o Rehacer pueden devolver.
+    fn cache_keep(&self) -> HashSet<String> {
+        std::iter::once(&self.project).chain(&self.undo).chain(&self.redo).flat_map(|p| p.video_keys()).collect()
+    }
+
+    pub(super) fn open_empty_cache(&mut self) {
+        if self.video.import.is_some() || self.video.regen.is_some() {
+            self.say("Espera a que termine la preparación del video");
+            return;
+        }
+        let Some(root) = media::cache_root() else {
+            self.say("No encuentro la carpeta local para la caché de video");
+            return;
+        };
+        let list = media::unused(&root, &self.cache_keep());
+        let (used, trash) = media::cache_size(&root);
+        self.video.emptying = Some(Emptying { root, list, used, trash });
+    }
+
+    fn empty_cache_window(&mut self, ctx: &egui::Context) {
+        let Some(e) = &self.video.emptying else { return };
+        let (mut yes, mut no) = (false, false);
+        egui::Window::new("Vaciar caché de video").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_max_width(440.0);
+            ui.label(format!("La caché ocupa {}.", size_text(e.used)));
+            if e.trash > 0 {
+                muted(ui, format!("Además hay {} en su papelera, que se borran solos a los 7 días.", size_text(e.trash)));
+            }
+            ui.add_space(6.0);
+            if e.list.is_empty() {
+                ui.label("No hay nada que vaciar: todo lo que hay lo usa este proyecto.");
+            } else {
+                ui.label(format!("Se pueden vaciar {} que este proyecto no usa:", size_text(e.list.iter().map(|u| u.bytes).sum())));
+                egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                    for u in &e.list {
+                        muted(ui, format!("• {} ({})", u.label, size_text(u.bytes)));
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label("Pasan a la papelera de la caché y se borran a los 7 días. Otro proyecto que los use los preparará de nuevo al abrirlo, si conserva el video original.");
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                yes = ui.add_enabled(!e.list.is_empty(), egui::Button::new("Vaciar")).clicked();
+                if ui.button("Abrir carpeta").clicked() {
+                    super::exportjob::open_path(&e.root, true);
+                }
+                no = ui.button("Cancelar").clicked();
+            });
+        });
+        if yes {
+            self.empty_cache();
+        } else if no {
+            self.video.emptying = None;
+        }
+    }
+
+    fn empty_cache(&mut self) {
+        let Some(e) = self.video.emptying.take() else { return };
+        match media::move_to_trash(&e.root, &e.list, &self.cache_keep(), std::time::SystemTime::now()) {
+            Ok((n, bytes)) => self.say(format!("Caché vaciada: {n} a la papelera ({})", size_text(bytes))),
+            Err(e) => self.say(e),
+        }
     }
 
     /// Recoge lo que hayan terminado los hilos de video y dibuja sus ventanas (avance, pregunta de fps y avisos).
@@ -303,9 +517,12 @@ impl LeonApp {
             match msg {
                 Msg::Probed(Ok((info, blocked))) if !job.progress.cancelled() => {
                     // 29,97 y 30 (o 23,976 y 24) son lo mismo a efectos prácticos: no se pregunta.
-                    let ask = (info.fps / job.opt.base_fps as f64 - 1.0).abs() > 0.002;
+                    // Al sustituir un video ya se sabe cómo se quiere: como el anterior.
+                    let per_frame = job.opt.per_frame;
+                    let ask = job.replace.is_none() && (info.fps / job.opt.base_fps as f64 - 1.0).abs() > 0.002;
                     // Sin pregunta solo cuenta conservar la duración; con ella, se avisa si no cabe de ninguna forma.
                     let stop = match &blocked {
+                        _ if job.replace.is_some() => blocked[per_frame as usize].as_ref().map(Notice::blocked),
                         [Some(keep), per] if !ask || per.is_some() => Some(Notice::blocked(keep)),
                         _ => None,
                     };
@@ -315,7 +532,7 @@ impl LeonApp {
                         (job.info, job.ask, job.blocked) = (Some(info), ask, blocked);
                         self.video.import = Some(job);
                         if !ask {
-                            self.start_extract(false);
+                            self.start_extract(per_frame);
                         }
                     }
                 }
@@ -325,6 +542,8 @@ impl LeonApp {
             }
         }
         self.import_window(ctx);
+        self.other_video_window(ctx);
+        self.empty_cache_window(ctx);
         self.missing_tool_window(ctx);
         self.video_notices(ctx);
     }
@@ -470,6 +689,11 @@ impl LeonApp {
             .filter_map(|l| l.video.clone().map(|v| (l.name.clone(), v)))
             .filter(|(_, v)| seen.insert(v.key.clone()))
             .collect();
+        self.start_regen(videos);
+    }
+
+    /// Revisa en otro hilo la caché de esos videos (nombre de la capa y referencia) y rehace la que falte.
+    fn start_regen(&mut self, videos: Vec<(String, VideoRef)>) {
         let (false, Some(root)) = (videos.is_empty(), media::cache_root()) else { return };
         let base = self.project.base_dir.clone();
         let known = self.ffmpeg.clone().filter(|p| p.is_file());
@@ -691,6 +915,94 @@ mod tests {
         pre.in_f = 4;
         p.layers.push(pre);
         assert_eq!(files(&p, 10).first().map(String::as_str), Some("f_000008.jpg"), "en el tiempo de la precomposición");
+    }
+
+    /// La aplicación sin ventana, con una pareja de video y sonido desde el cuadro 0 como primeras capas.
+    fn app_with_pair(v: VideoRef) -> LeonApp {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        // Con «captura» no hay copias de seguridad ni archivos de sesión.
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.project = Project::blank(640, 360, 24, 48);
+        app.project.insert_video(0, 0, v);
+        app.cl = 0;
+        app
+    }
+
+    fn some_video(path: &Path, key: String) -> VideoRef {
+        VideoRef { path: path.to_string_lossy().into_owned(), name: "toma".into(), key, rate: 24.0, base_fps: 24, frames: 48, audio: true, ..Default::default() }
+    }
+
+    #[test]
+    fn separating_duplicating_and_deleting_leave_no_link_behind() {
+        let v = some_video(Path::new("C:/no/existe.mp4"), "1".repeat(32));
+        let mut app = app_with_pair(v.clone());
+        app.separate_linked(1);
+        assert!(app.project.layers[..2].iter().all(|l| l.link.is_none()));
+        app.do_undo();
+        assert_eq!(app.project.linked(0), Some(1));
+
+        app.duplicate_layer();
+        assert!(app.project.layers[0].link.is_none(), "la copia no está enlazada");
+        assert_eq!(app.project.linked(1), Some(2), "la original sigue con su pareja");
+        app.do_undo();
+
+        app.delete_layer();
+        assert_eq!(app.project.layers[0].kind, LayerKind::Audio, "la otra se queda");
+        assert!(app.project.layers[0].link.is_none());
+        app.do_undo();
+        assert_eq!(app.project.linked(0), Some(1));
+    }
+
+    #[test]
+    fn cutting_from_the_timeline_keeps_the_layer_marks_and_undoes_in_one_step() {
+        let mut app = app_with_pair(some_video(Path::new("C:/no/existe.mp4"), "2".repeat(32)));
+        let layers = app.project.layers.len();
+        app.mt.open = vec![false; layers];
+        app.mt.open[1] = true;
+        app.cl = 1; // con el sonido elegido
+        app.mt_split(24, Some(1));
+        assert_eq!(app.project.layers.len(), layers + 2);
+        assert_eq!((app.project.linked(0), app.project.linked(1)), (Some(2), Some(3)));
+        assert_eq!(app.cl, 2, "queda elegida la segunda parte del sonido");
+        assert_eq!(app.mt.open.iter().position(|o| *o), Some(3), "la fila desplegada sigue a su capa");
+        app.do_undo();
+        assert_eq!(app.project.layers.len(), layers);
+    }
+
+    #[test]
+    fn locating_a_moved_video_relinks_it_and_a_different_one_asks_first() {
+        let d = media::tests::temp("localizar");
+        let (old_place, new_place) = (d.join("v.mp4"), d.join("otro sitio.mp4"));
+        std::fs::write(&new_place, b"contenido del video").unwrap();
+        let v = some_video(&old_place, media::fingerprint(&new_place, false, 24.0, 24).unwrap());
+        // Su caché está: localizarlo no necesita ffmpeg.
+        let root = media::cache_root().unwrap();
+        let folder = root.join(&v.key);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("meta.json"), br#"{"version":2,"frames":1,"width":2,"height":2,"audio":false,"files":[]}"#).unwrap();
+        let mut app = app_with_pair(v.clone());
+        app.locate_at(v.clone(), new_place.clone());
+        assert!(app.video.other.is_none() && app.video.regen.is_none());
+        assert_eq!(app.project.layers[0].video.as_ref().unwrap().path, new_place.to_string_lossy());
+        assert_eq!(app.project.layers[1].audio.as_ref().unwrap().path, new_place.to_string_lossy());
+        app.do_undo();
+        assert_eq!(app.project.layers[0].video.as_ref().unwrap().path, old_place.to_string_lossy());
+
+        let different = d.join("distinto.mp4");
+        std::fs::write(&different, b"otra cosa").unwrap();
+        app.locate_at(v.clone(), different.clone());
+        assert_eq!(app.video.other.as_ref().map(|o| o.1.clone()), Some(different));
+        assert_eq!(app.project.layers[0].video.as_ref().unwrap().path, v.path, "sin confirmar no cambia nada");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_cache_in_use_includes_what_undo_can_bring_back() {
+        let mut app = app_with_pair(some_video(Path::new("C:/no/existe.mp4"), "3".repeat(32)));
+        app.delete_layer();
+        app.delete_layer();
+        assert!(app.project.video_keys().is_empty());
+        assert!(app.cache_keep().contains(&"3".repeat(32)));
     }
 
     fn run(v: &VideoRef, root: &Path, tools: Option<&(PathBuf, PathBuf)>) -> Vec<Checked> {

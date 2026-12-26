@@ -316,6 +316,7 @@ impl LeonApp {
         let mut l = self.layer().clone();
         l.name = format!("{} copia", l.name);
         l.uid = 0; // la copia es otra capa: se le dará su propio identificador si hace falta
+        l.link = None;
         self.project.layers.insert(self.cl, l);
         self.say("Capa duplicada");
     }
@@ -329,6 +330,8 @@ impl LeonApp {
         self.lsel.clear();
         self.project.release_children(self.cl);
         self.project.release_members(self.cl);
+        // Su pareja se queda, ya suelta.
+        self.project.unlink(self.cl);
         let l = self.project.layers.remove(self.cl);
         self.cl = self.cl.min(self.project.layers.len() - 1);
         self.sel = None;

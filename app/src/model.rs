@@ -1059,6 +1059,9 @@ pub struct Layer {
     /// El video (solo en capas de video).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<VideoRef>,
+    /// Capas enlazadas (un video y su sonido): las dos tienen el mismo número.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<u64>,
     /// Propiedades del Time Code (solo en capas Time Code).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tc: Option<TimeCodeParams>,
@@ -1135,6 +1138,7 @@ impl Layer {
             legacy_xform: BTreeMap::new(),
             audio: None,
             video: None,
+            link: None,
             tc: None,
             text: None,
             stopmotion: None,
@@ -1458,6 +1462,72 @@ impl Layer {
                 self.keys.insert(b + 1, Arc::new(d));
             }
         }
+    }
+}
+
+/// La otra capa del mismo enlace (un video con su sonido).
+fn partner(layers: &[Layer], li: usize) -> Option<usize> {
+    let l = layers.get(li)?;
+    let link = l.link?;
+    let want = match l.kind {
+        LayerKind::Video => LayerKind::Audio,
+        LayerKind::Audio => LayerKind::Video,
+        _ => return None,
+    };
+    layers.iter().position(|o| o.kind == want && o.link == Some(link))
+}
+
+/// En una pareja, la capa de video; en una capa suelta, ella misma.
+fn video_side(layers: &[Layer], li: usize) -> usize {
+    match partner(layers, li) {
+        Some(j) if layers[j].kind == LayerKind::Video => j,
+        _ => li,
+    }
+}
+
+/// El sonido enlazado queda con la misma entrada, salida y recorte que su video.
+fn mirror_video(layers: &mut [Layer], v: usize) {
+    if layers[v].kind != LayerKind::Video {
+        return;
+    }
+    let Some(a) = partner(layers, v) else { return };
+    let (in_f, out_f) = (layers[v].in_f, layers[v].out_f);
+    // El sonido extraído va en el mismo tiempo que los cuadros de la caché.
+    let secs = layers[v].video.as_ref().map(|x| (x.key.clone(), x.start as f32 / if x.per_frame { x.base_fps as f32 } else { x.rate }));
+    let l = &mut layers[a];
+    (l.in_f, l.out_f) = (in_f, out_f);
+    if let (Some(audio), Some((key, offset))) = (l.audio.as_mut(), secs) {
+        if audio.video_key.as_ref() == Some(&key) {
+            audio.offset = offset;
+        }
+    }
+}
+
+fn relink_in(layers: &mut [Layer], old: &str, new: &VideoRef, fps: u32) {
+    let mut videos = Vec::new();
+    for (i, l) in layers.iter_mut().enumerate() {
+        if let Some(v) = l.video.as_mut().filter(|v| v.key == old) {
+            let start = v.start.min(new.frames.saturating_sub(1));
+            *v = VideoRef { start, name: v.name.clone(), ..new.clone() };
+            l.clamp_video_out(fps);
+            videos.push(i);
+        }
+        if l.audio.as_ref().and_then(|a| a.video_key.as_deref()) == Some(old) {
+            if let Some(a) = l.audio.as_mut().filter(|_| new.audio) {
+                (a.path, a.rel, a.video_key) = (new.path.clone(), new.rel.clone(), Some(new.key.clone()));
+            } else {
+                l.audio = None;
+            }
+        }
+    }
+    for v in videos {
+        if !new.audio {
+            if let Some(a) = partner(layers, v) {
+                layers[a].link = None;
+                layers[v].link = None;
+            }
+        }
+        mirror_video(layers, v);
     }
 }
 
@@ -2235,30 +2305,156 @@ impl Project {
         }
     }
 
+    #[cfg(test)]
     /// Duplica el plano `i` con una copia propia de su composición. Devuelve el índice de la copia.
     /// Corta la capa `li` en el cuadro `at`: la capa se queda con lo anterior (hasta `at - 1`) y una copia, encima, con lo que
     /// sigue (desde `at`). En un audio, la segunda parte sigue sonando desde el mismo punto del archivo. Devuelve el sitio de la
-    /// segunda parte, o `None` si el cuadro no está dentro de la barra (o es una colección).
+    /// segunda parte, o `None` si el cuadro no está dentro de la barra (o es una colección). Si la capa está enlazada, se cortan
+    /// las dos.
     pub fn split_layer(&mut self, li: usize, at: u32) -> Option<usize> {
+        self.split_layers(&[li], at).into_iter().find(|&(from, _)| from == li).map(|(_, second)| second)
+    }
+
+    /// Corta en `at` las capas `targets` y sus parejas enlazadas (cada una una sola vez). Las segundas mitades de una pareja quedan
+    /// enlazadas entre sí. Devuelve, por cada capa cortada y de arriba abajo, dónde estaba y dónde quedó su segunda mitad.
+    pub fn split_layers(&mut self, targets: &[usize], at: u32) -> Vec<(usize, usize)> {
         let len = self.length;
-        let fps = self.fps.max(1) as f32;
-        let l = self.layers.get(li)?;
-        let (in_f, out) = (l.in_f, l.out_frame(len));
-        if l.kind == LayerKind::Collection || at <= in_f || at > out {
-            return None;
+        let mut all: Vec<usize> = targets.to_vec();
+        all.extend(targets.iter().filter_map(|&li| self.linked(li)));
+        all.sort_unstable();
+        all.dedup();
+        all.retain(|&li| !self.link_blocked(li) && self.layers.get(li).map_or(false, |l| l.kind != LayerKind::Collection && at > l.in_f && at <= l.out_frame(len)));
+        // De abajo arriba: cortar una no mueve las que quedan por cortar.
+        for &li in all.iter().rev() {
+            self.split_one(li, at);
         }
-        let mut second = l.clone();
+        let done: Vec<(usize, usize)> = all.iter().enumerate().map(|(k, &li)| (li, li + k)).collect();
+        let mut links: Vec<(u64, u64, usize)> = Vec::new();
+        let mut next = self.next_link();
+        for &(_, second) in &done {
+            let Some(old) = self.layers[second].link else { continue };
+            match links.iter_mut().find(|x| x.0 == old) {
+                Some(x) => x.2 += 1,
+                None => {
+                    links.push((old, next, 1));
+                    next += 1;
+                }
+            }
+        }
+        for &(_, second) in &done {
+            let l = &mut self.layers[second];
+            l.link = l.link.and_then(|old| links.iter().find(|x| x.0 == old && x.2 > 1).map(|x| x.1));
+        }
+        done
+    }
+
+    fn split_one(&mut self, li: usize, at: u32) {
+        let fps = self.fps.max(1);
+        let in_f = self.layers[li].in_f;
+        let mut second = self.layers[li].clone();
         second.uid = 0;
         second.in_f = at;
         if let Some(a) = second.audio.as_mut() {
-            a.offset += (at - in_f) as f32 / fps;
+            a.offset += (at - in_f) as f32 / fps as f32;
         }
         if let Some(v) = second.video.as_mut() {
-            v.start = v.frame_after(at - in_f, self.fps.max(1));
+            v.start = v.frame_after(at - in_f, fps);
         }
         self.layers[li].out_f = Some(at - 1);
         self.layers.insert(li, second);
-        Some(li)
+    }
+
+    // ---------- Capas enlazadas (un video y su sonido) ----------
+
+    /// La pareja de la capa `li` en esta composición, si la tiene.
+    pub fn linked(&self, li: usize) -> Option<usize> {
+        partner(&self.layers, li)
+    }
+
+    /// ¿La pareja impide editar la barra? (Basta con que una de las dos esté bloqueada.)
+    pub fn link_blocked(&self, li: usize) -> bool {
+        self.linked(li).map_or(false, |j| self.layers[li].locked || self.layers[j].locked)
+    }
+
+    /// Separa la capa `li` de su pareja. Devuelve si estaba enlazada.
+    pub fn unlink(&mut self, li: usize) -> bool {
+        if let Some(j) = self.linked(li) {
+            self.layers[j].link = None;
+        }
+        self.layers.get_mut(li).map_or(false, |l| l.link.take().is_some())
+    }
+
+    /// Un identificador de enlace que no use ninguna capa del proyecto.
+    fn next_link(&self) -> u64 {
+        let comps = self.comps.iter().flat_map(|c| c.layers.iter());
+        let outside = self.stack.iter().flat_map(|l| l.layers.iter());
+        self.layers.iter().chain(comps).chain(outside).filter_map(|l| l.link).max().unwrap_or(0) + 1
+    }
+
+    /// Recorta el principio de la capa (y de su pareja) para que empiece en `new_in`. `false` si la pareja está bloqueada.
+    pub fn trim_layer_in(&mut self, li: usize, new_in: u32) -> bool {
+        if self.link_blocked(li) || li >= self.layers.len() {
+            return false;
+        }
+        let (len, fps) = (self.length, self.fps.max(1));
+        // En una pareja manda el video: su recorte va por cuadros y el sonido lo sigue.
+        let main = video_side(&self.layers, li);
+        self.layers[main].trim_in(new_in, len, fps as f32);
+        self.layers[main].clamp_video_out(fps);
+        mirror_video(&mut self.layers, main);
+        true
+    }
+
+    /// Cambia la salida de la capa (y de su pareja); `None` = hasta el final. Un video no pasa de su último cuadro.
+    pub fn trim_layer_out(&mut self, li: usize, out: Option<u32>) -> bool {
+        if self.link_blocked(li) || li >= self.layers.len() {
+            return false;
+        }
+        let fps = self.fps.max(1);
+        let main = video_side(&self.layers, li);
+        let l = &mut self.layers[main];
+        l.out_f = out.map(|o| o.max(l.in_f));
+        l.clamp_video_out(fps);
+        mirror_video(&mut self.layers, main);
+        true
+    }
+
+    /// Mueve la capa entera (y su pareja) `d` cuadros. Devuelve lo que se movió, o `None` si la pareja está bloqueada.
+    pub fn shift_layer(&mut self, li: usize, d: i32) -> Option<i32> {
+        if self.link_blocked(li) || li >= self.layers.len() {
+            return None;
+        }
+        let Some(j) = self.linked(li) else { return Some(self.layers[li].shift_time(d)) };
+        // Ninguna de las dos puede pasar del primer cuadro: se mueven lo mismo.
+        let d = d.max(-(self.layers[li].first_used_frame() as i32)).max(-(self.layers[j].first_used_frame() as i32));
+        self.layers[j].shift_time(d);
+        Some(self.layers[li].shift_time(d))
+    }
+
+    /// Las huellas de video que usa el proyecto, en cualquiera de sus composiciones.
+    pub fn video_keys(&self) -> std::collections::HashSet<String> {
+        let comps = self.comps.iter().flat_map(|c| c.layers.iter());
+        let outside = self.stack.iter().flat_map(|l| l.layers.iter());
+        self.layers
+            .iter()
+            .chain(comps)
+            .chain(outside)
+            .flat_map(|l| [l.video.as_ref().map(|v| v.key.clone()), l.audio.as_ref().and_then(|a| a.video_key.clone())])
+            .flatten()
+            .collect()
+    }
+
+    /// Cambia en todo el proyecto el video de huella `old` por `new` (otro sitio u otro archivo). Cada capa conserva su nombre,
+    /// su barra y su recorte en lo que quepa. Si el nuevo no tiene sonido, las capas de sonido se quedan vacías y sin enlace.
+    pub fn relink_video(&mut self, old: &str, new: &VideoRef) {
+        let fps = self.fps.max(1);
+        relink_in(&mut self.layers, old, new, fps);
+        for c in &mut self.comps {
+            relink_in(&mut c.layers, old, new, fps);
+        }
+        for level in &mut self.stack {
+            relink_in(&mut level.layers, old, new, fps);
+        }
     }
 
     /// Pone un video importado como capa de video en `li` y, si tiene sonido, su capa de audio justo debajo, las dos desde el
@@ -2271,10 +2467,13 @@ impl Project {
         let span = video.span(self.fps);
         let out = at.saturating_add(span - 1);
         l.out_f = Some(out);
+        let link = video.audio.then(|| self.next_link());
+        l.link = link;
         let sound = video.audio.then(|| {
             let mut a = Layer::new(format!("{} (audio)", video.name));
             a.kind = LayerKind::Audio;
             a.audio = Some(AudioRef { path: video.path.clone(), rel: video.rel.clone(), name: video.name.clone(), video_key: Some(video.key.clone()), ..Default::default() });
+            a.link = link;
             a.in_f = at;
             a.out_f = Some(out);
             a
@@ -3731,6 +3930,120 @@ mod animatic_sync_tests {
         let mut p = Project::blank(640, 360, 24, 10);
         p.insert_video(0, 5, v);
         p
+    }
+
+    /// Lo que tiene que coincidir en una pareja: entrada, salida y recorte.
+    fn bar_of(p: &Project, li: usize) -> (u32, Option<u32>, f32) {
+        let l = &p.layers[li];
+        let trim = match (&l.video, &l.audio) {
+            (Some(v), _) => v.start as f32 / if v.per_frame { v.base_fps as f32 } else { v.rate },
+            (_, Some(a)) => a.offset,
+            _ => 0.0,
+        };
+        (l.in_f, l.out_f, trim)
+    }
+
+    fn assert_pair(p: &Project, v: usize, a: usize) {
+        assert_eq!(p.linked(v), Some(a));
+        assert_eq!(p.linked(a), Some(v));
+        assert_eq!(bar_of(p, v), bar_of(p, a));
+    }
+
+    #[test]
+    fn a_linked_video_and_its_sound_move_and_trim_together() {
+        for per_frame in [false, true] {
+            // Importadas: enlazadas y con la misma barra (cuadro 5 en adelante).
+            let base = video_project(video(per_frame, if per_frame { 30.0 } else { 24.0 }, 48));
+            assert_pair(&base, 0, 1);
+            // Da igual cuál de las dos se edite.
+            for li in [0, 1] {
+                let mut p = base.clone();
+                assert!(p.trim_layer_in(li, 17));
+                assert_pair(&p, 0, 1);
+                assert_eq!(p.layers[0].video.as_ref().unwrap().start, 12);
+                assert!((p.layers[1].audio.as_ref().unwrap().offset - 0.5).abs() < 1e-4);
+                assert!(p.trim_layer_out(li, Some(30)));
+                assert_pair(&p, 0, 1);
+                assert_eq!(p.layers[0].out_f, Some(30));
+                // La salida no pasa del último cuadro del video, tampoco si se pide desde el sonido.
+                assert!(p.trim_layer_out(li, Some(5000)));
+                assert_pair(&p, 0, 1);
+                assert_eq!(p.layers[1].out_f, Some(52));
+                assert_eq!(p.shift_layer(li, 10), Some(10));
+                assert_pair(&p, 0, 1);
+                assert_eq!(p.layers[0].in_f, 27);
+            }
+        }
+        // Al mover hacia atrás, las claves de cualquiera de las dos frenan a ambas.
+        let mut p = video_project(video(false, 24.0, 48));
+        p.layers[0].tracks.set_all(2, &XKey::default());
+        assert_eq!(p.shift_layer(1, -100), Some(-2));
+        assert_eq!((p.layers[0].in_f, p.layers[1].in_f), (3, 3));
+    }
+
+    #[test]
+    fn a_locked_partner_stops_the_edit() {
+        let mut p = video_project(video(false, 24.0, 48));
+        p.layers[1].locked = true;
+        let before = bar_of(&p, 0);
+        assert!(!p.trim_layer_in(0, 20) && !p.trim_layer_out(0, Some(20)) && p.shift_layer(0, 3).is_none());
+        assert!(p.split_layer(0, 20).is_none());
+        assert_eq!((bar_of(&p, 0), p.layers.len()), (before, 3));
+    }
+
+    #[test]
+    fn cutting_a_linked_pair_gives_two_independent_pairs() {
+        for targets in [&[0][..], &[1], &[0, 1]] {
+            let mut p = video_project(video(false, 24.0, 48));
+            let done = p.split_layers(targets, 29);
+            // Arriba de abajo: video (2.ª), video, audio (2.ª), audio.
+            assert_eq!(done, vec![(0, 0), (1, 2)]);
+            assert_pair(&p, 0, 2);
+            assert_pair(&p, 1, 3);
+            assert_ne!(p.layers[0].link, p.layers[1].link);
+            assert_eq!((p.layers[0].in_f, p.layers[1].out_f), (29, Some(28)));
+            assert_eq!(p.layers[2].audio.as_ref().unwrap().offset, 1.0);
+            // Editar una pareja no toca la otra.
+            let other = bar_of(&p, 1);
+            assert!(p.trim_layer_in(2, 35));
+            assert_eq!(bar_of(&p, 1), other);
+        }
+    }
+
+    #[test]
+    fn unlinked_layers_are_edited_on_their_own() {
+        let mut p = video_project(video(false, 24.0, 48));
+        assert!(p.unlink(1));
+        assert!(p.linked(0).is_none() && p.layers[0].link.is_none() && !p.unlink(0));
+        assert!(p.trim_layer_in(1, 17));
+        assert_eq!((p.layers[0].in_f, p.layers[1].in_f), (5, 17));
+    }
+
+    #[test]
+    fn the_link_is_saved_and_projects_without_video_get_no_new_fields() {
+        let p = video_project(video(false, 24.0, 48));
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Project = serde_json::from_str(&json).unwrap();
+        assert_pair(&back, 0, 1);
+        assert!(!serde_json::to_string(&Project::demo()).unwrap().contains("\"link\""));
+    }
+
+    #[test]
+    fn relinking_to_another_video_updates_both_layers_and_fits_the_bar() {
+        let mut p = video_project(video(false, 24.0, 48));
+        assert!(p.trim_layer_in(0, 29));
+        let other = VideoRef { path: "D:/nuevo.mp4".into(), key: "f".repeat(32), frames: 36, ..video(false, 24.0, 36) };
+        p.relink_video(HUELLA, &other);
+        assert_eq!(p.layers[0].video.as_ref().unwrap().key, other.key);
+        assert_eq!(p.layers[1].audio.as_ref().unwrap().video_key, Some(other.key.clone()));
+        assert_eq!(p.layers[1].audio.as_ref().unwrap().path, "D:/nuevo.mp4");
+        assert_pair(&p, 0, 1);
+        assert_eq!(p.layers[0].out_f, Some(29 + 36 - 24 - 1));
+        assert_eq!(p.video_keys(), std::collections::HashSet::from([other.key.clone()]));
+        // Uno sin sonido deja la capa de sonido vacía y suelta.
+        let mute = VideoRef { key: "a".repeat(32), audio: false, ..other };
+        p.relink_video(&"f".repeat(32), &mute);
+        assert!(p.layers[1].audio.is_none() && p.layers[0].link.is_none() && p.layers[1].link.is_none());
     }
 
     #[test]

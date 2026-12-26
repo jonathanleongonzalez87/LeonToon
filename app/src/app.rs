@@ -182,6 +182,9 @@ enum Pending {
     Quit,
 }
 
+/// Cuando un video y su audio van enlazados y uno de los dos está bloqueado.
+const LINK_LOCKED: &str = "El video y su audio están enlazados y uno está bloqueado: desbloquéalo o sepáralos";
+
 struct Shot {
     path: PathBuf,
     frames: u32,
@@ -199,6 +202,8 @@ struct Meta {
     durs: Vec<u32>,
     range: Option<(u32, u32)>,
     video_starts: Vec<Option<u32>>,
+    /// El recorte del principio de cada sonido (en bits: se compara tal cual).
+    audio_offsets: Vec<Option<u32>>,
 }
 
 fn meta_of(p: &Project) -> Meta {
@@ -208,6 +213,7 @@ fn meta_of(p: &Project) -> Meta {
         palettes: p.palettes.clone(),
         layers: p.layers.iter().map(|l| (l.name.clone(), l.visible, l.locked, l.opacity, l.tracks.clone(), (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion))).collect(),
         video_starts: p.layers.iter().map(|l| l.video.as_ref().map(|v| v.start)).collect(),
+        audio_offsets: p.layers.iter().map(|l| l.audio.as_ref().map(|a| a.offset.to_bits())).collect(),
         sb: p
             .storyboard
             .iter()
@@ -236,6 +242,11 @@ fn apply_meta(p: &mut Project, m: &Meta) {
             v.start = *s;
         }
     }
+    for (l, offset) in p.layers.iter_mut().zip(&m.audio_offsets) {
+        if let (Some(a), Some(o)) = (l.audio.as_mut(), offset) {
+            a.offset = f32::from_bits(*o);
+        }
+    }
     for ((s, t), d) in p.storyboard.iter_mut().zip(&m.sb).zip(&m.durs) {
         [s.title, s.action, s.dialogue, s.camera, s.trans, s.notes] = t.clone();
         s.dur = *d as f32 / 1000.0;
@@ -259,6 +270,8 @@ pub struct LeonApp {
     redo: Vec<Project>,
     meta_skip: bool,
     last_meta_change: u64,
+    /// Ya se guardó un paso de Deshacer con el botón del ratón apretado.
+    press_recorded: bool,
     frame_no: u64,
 
     /// Pestaña de sala activa (índice en project.rooms).
@@ -512,6 +525,9 @@ impl LeonApp {
         setup_style(&cc.egui_ctx);
         start::init_iso(&cc.egui_ctx);
         let safety = safety::Safety::start(screenshot.is_none());
+        if screenshot.is_none() {
+            videoui::purge_old_trash();
+        }
         let mut project = Project::demo();
         project.room_set = "trad".into();
         project.rooms = start::tabs_for_set("trad");
@@ -742,6 +758,7 @@ impl LeonApp {
             redo: Vec::new(),
             meta_skip: false,
             last_meta_change: 0,
+            press_recorded: false,
             frame_no: 0,
             room_idx,
             stage,
@@ -1404,6 +1421,29 @@ impl eframe::App for LeonApp {
 }
 
 impl LeonApp {
+    /// Los cambios hechos en los paneles (nombre, opacidad, barras, claves, notas…) también se pueden deshacer. Un gesto del
+    /// ratón es un solo paso: si ya se guardó uno desde que se apretó el botón, no se guarda otro.
+    fn track_meta(&mut self, ctx: &egui::Context, before: &Meta) {
+        let (down, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
+        if !down && !released {
+            self.press_recorded = false;
+        }
+        if self.meta_skip {
+            self.press_recorded |= down;
+            return;
+        }
+        if meta_of(&self.project) != *before {
+            if !self.press_recorded && self.last_meta_change + 1 != self.frame_no {
+                let mut snap = self.project.clone();
+                apply_meta(&mut snap, before);
+                self.push_undo(snap);
+            }
+            self.press_recorded |= down;
+            self.last_meta_change = self.frame_no;
+            self.dirty = true;
+        }
+    }
+
     fn update_inner(&mut self, ctx: &egui::Context) {
         self.frame_no += 1;
         self.now = ctx.input(|i| i.time);
@@ -1433,19 +1473,7 @@ impl LeonApp {
         canvas::prune_raster_tex(ctx.cumulative_pass_nr());
         self.sync_brush_to_project();
 
-        // Los cambios hechos en los paneles (nombre, opacidad, claves, notas…) también se pueden deshacer.
-        if !self.meta_skip {
-            let now_meta = meta_of(&self.project);
-            if now_meta != meta_before {
-                if self.last_meta_change + 1 != self.frame_no {
-                    let mut snap = self.project.clone();
-                    apply_meta(&mut snap, &meta_before);
-                    self.push_undo(snap);
-                }
-                self.last_meta_change = self.frame_no;
-                self.dirty = true;
-            }
-        }
+        self.track_meta(ctx, &meta_before);
         self.project.length = self.project.length.max(1);
         self.project.fps = self.project.fps.max(1);
         self.frame = self.frame.min(self.project.length - 1);
@@ -1458,6 +1486,20 @@ impl LeonApp {
 
 #[cfg(test)]
 mod tests {
+    /// Recortar un sonido desde un panel se deshace entero: también desde dónde suena.
+    #[test]
+    fn the_start_of_a_sound_is_part_of_what_undo_restores() {
+        let mut p = crate::model::Project::demo();
+        let mut l = crate::model::Layer::new("audio");
+        l.kind = crate::model::LayerKind::Audio;
+        l.audio = Some(Default::default());
+        p.layers.insert(0, l);
+        let before = super::meta_of(&p);
+        p.trim_layer_in(0, 12);
+        assert!(super::meta_of(&p) != before);
+        super::apply_meta(&mut p, &before);
+        assert_eq!((p.layers[0].in_f, p.layers[0].audio.as_ref().unwrap().offset), (0, 0.0));
+    }
     /// Cambiar el papel cebolla de una capa cuenta como un ajuste que Deshacer puede devolver.
     #[test]
     fn the_layer_onion_switch_is_part_of_what_undo_restores() {

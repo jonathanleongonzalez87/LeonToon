@@ -370,23 +370,25 @@ impl LeonApp {
             if resp.dragged() {
                 let d = (((p.x - o.x - NAME_W) / cell_w).floor() as i64 - f0) as i32;
                 let last = len.saturating_sub(1);
-                let fps = self.project.fps.max(1);
-                let l = &mut self.project.layers[li];
-                match part {
+                // Lo que diga el modelo vale para la capa y para su pareja enlazada.
+                let done = match part {
                     // Mover el borde izquierdo recorta: un video o un sonido empiezan desde más adelante.
-                    0 => l.trim_in((bi0 as i64 + d as i64).max(0) as u32, len, fps as f32),
+                    0 => self.project.trim_layer_in(li, (bi0 as i64 + d as i64).max(0) as u32),
                     2 => {
-                        let o2 = (bo0 as i64 + d as i64).clamp(l.in_f as i64, last as i64) as u32;
-                        l.out_f = if o2 >= last { None } else { Some(o2) };
-                        l.clamp_video_out(fps);
+                        let o2 = (bo0 as i64 + d as i64).clamp(self.project.layers[li].in_f as i64, last as i64) as u32;
+                        self.project.trim_layer_out(li, if o2 >= last { None } else { Some(o2) })
                     }
                     _ => {
                         let diff = d - applied;
-                        if diff != 0 {
-                            let real = l.shift_time(diff);
+                        let real = if diff != 0 { self.project.shift_layer(li, diff) } else { Some(0) };
+                        if let Some(real) = real.filter(|r| *r != 0) {
                             ui.data_mut(|dd| dd.insert_temp(bar_id, (li, part, f0, applied + real, bi0, bo0)));
                         }
+                        real.is_some()
                     }
+                };
+                if !done {
+                    self.say(LINK_LOCKED);
                 }
                 self.changed = true;
             }
@@ -556,7 +558,11 @@ mod tests {
             t += 0.02;
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), time: Some(t), events, ..Default::default() };
             let _ = ctx.run(input, |ctx| {
+                let before = super::super::meta_of(&app.project);
+                app.meta_skip = false;
+                app.frame_no += 1;
                 egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.xsheet_grid(ui));
+                app.track_meta(ctx, &before);
             });
         };
         frame(vec![egui::Event::PointerMoved(from)]);
@@ -615,6 +621,28 @@ mod tests {
             let from = bar(&app, 1);
             drag(&mut app, &ctx, from, 5.0);
             assert_eq!(range(&app), (15, Some(32)), "{name}: el centro mueve");
+        }
+    }
+
+    #[test]
+    fn dragging_a_linked_bar_edits_both_and_one_undo_puts_them_back() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.xs_horizontal = true;
+        app.project = crate::model::Project::blank(640, 360, 24, 48);
+        app.project.insert_video(0, 4, VideoRef { path: "C:/no/existe.mp4".into(), name: "v".into(), key: "0".repeat(32), frames: 32, rate: 24.0, base_fps: 24, audio: true, ..Default::default() });
+        app.cl = 0;
+        let pair = |app: &LeonApp| -> Vec<(u32, Option<u32>, Option<u32>, Option<f32>)> { app.project.layers[..2].iter().map(|l| (l.in_f, l.out_f, l.video.as_ref().map(|v| v.start), l.audio.as_ref().map(|a| a.offset))).collect() };
+        let start = pair(&app);
+        for (edge, cells, in_f, out_f) in [(0, 6.0, 10, 35), (2, -8.0, 4, 27), (1, 5.0, 9, 40)] {
+            let from = bar(&app, edge);
+            drag(&mut app, &ctx, from, cells);
+            let moved = pair(&app);
+            assert_eq!((moved[0].0, moved[0].1), (in_f, Some(out_f)), "borde {edge}");
+            assert_eq!((moved[0].0, moved[0].1), (moved[1].0, moved[1].1), "borde {edge}: el audio va con el video");
+            app.do_undo();
+            assert_eq!(pair(&app), start, "borde {edge}: un solo Deshacer");
         }
     }
 }

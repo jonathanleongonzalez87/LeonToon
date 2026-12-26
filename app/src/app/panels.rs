@@ -226,6 +226,7 @@ impl LeonApp {
             Group(usize),
             MoveTo(usize, usize),
             Leave(usize),
+            Separate(usize),
             Ungroup(usize),
             Fold(usize),
             Drop(usize, crate::model::LayerDrop),
@@ -308,12 +309,21 @@ impl LeonApp {
                 } else {
                     eye.min.x - 4.0
                 };
+                // La pareja enlazada se marca con dos eslabones junto al nombre.
+                let partner = self.project.linked(i);
+                let name_end = if partner.is_some() { name_end - 18.0 } else { name_end };
                 let col = if l.visible { TX } else { INK3 };
                 let mut job = egui::text::LayoutJob::simple_singleline(l.name.clone(), FontId::proportional(12.5), col);
                 job.wrap = egui::text::TextWrapping::truncate_at_width((name_end - r.min.x - 26.0).max(8.0));
                 let name = p.layout_job(job);
                 let cut = name.elided;
+                let chain = Rect::from_min_size(Pos2::new(r.min.x + 30.0 + name.size().x, r.center().y - 4.0), Vec2::new(14.0, 8.0));
                 p.galley(Pos2::new(r.min.x + 26.0, r.center().y - name.size().y * 0.5), name, col);
+                if partner.is_some() {
+                    for dx in [0.0, 6.0] {
+                        p.rect_stroke(Rect::from_min_size(chain.min + Vec2::new(dx, 1.0), Vec2::new(8.0, 6.0)), 3.0, stk(1.2, ACCENT2), EStrokeKind::Inside);
+                    }
+                }
                 if !l.tracks.is_empty() {
                     p.rect_filled(kf, 3.0, BG4);
                     p.text(kf.center(), Align2::CENTER_CENTER, "KF", FontId::proportional(9.0), KEY_GOLD);
@@ -348,6 +358,8 @@ impl LeonApp {
                     Some("Mostrar u ocultar la capa".to_string())
                 } else if over(lk) {
                     Some("Bloquear o desbloquear la capa".to_string())
+                } else if let Some(j) = partner.filter(|_| over(chain)) {
+                    Some(format!("Enlazada con «{}»: se mueven, recortan y cortan juntas", self.project.layers[j].name))
                 } else if cut {
                     Some(l.name.clone())
                 } else {
@@ -412,6 +424,10 @@ impl LeonApp {
                             lacts.push(LAct::Unprecompose(i));
                             ui.close_menu();
                         }
+                    }
+                    if partner.is_some() && ui.button("Separar video y audio").clicked() {
+                        lacts.push(LAct::Separate(i));
+                        ui.close_menu();
                     }
                     if member_of.is_some() && ui.button("Sacar de la colección").clicked() {
                         lacts.push(LAct::Leave(i));
@@ -497,6 +513,7 @@ impl LeonApp {
                 }
                 LAct::MoveTo(i, ci) => self.move_to_collection(i, ci),
                 LAct::Leave(i) => self.leave_collection(i),
+                LAct::Separate(i) => self.separate_linked(i),
                 LAct::Ungroup(i) => {
                     self.cl = i;
                     self.ungroup_current();
@@ -758,7 +775,7 @@ impl LeonApp {
     }
     pub(super) fn column_panel(&mut self, ui: &mut egui::Ui) {
         let cl = self.cl;
-        let (len, fps) = (self.project.length, self.project.fps.max(1));
+        let len = self.project.length;
         let mut shift = 0i32;
         let layer = &mut self.project.layers[cl];
         // Una capa de audio solo tiene lo que tiene sentido en el sonido: nombre, M (mute), S (solo), etiqueta y barra.
@@ -845,22 +862,19 @@ impl LeonApp {
         } else if let Some(a) = &layer.audio {
             muted(ui, format!("Archivo: {} · recorte del principio: {:.2} s. Arrastrar el borde izquierdo de la barra recorta.", a.name, a.offset));
         }
+        let (mut new_in, mut new_out) = (None, None);
         ui.label(RichText::new("Barra de la capa").color(MU));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Entrada").color(MU));
             let mut a = layer.in_f + 1;
             if ui.add(egui::DragValue::new(&mut a).range(1..=len.max(1))).changed() {
-                if layer.video.is_some() {
-                    layer.trim_in(a - 1, len, fps as f32);
-                } else {
-                    layer.in_f = (a - 1).min(layer.out_frame(len));
-                }
+                new_in = Some(a - 1);
             }
             ui.label(RichText::new("Salida").color(MU));
             let mut to_end = layer.out_f.is_none();
             // Un video acaba donde acaba su último cuadro: no puede seguir «al final».
             if layer.video.is_none() && ui.checkbox(&mut to_end, "al final").on_hover_text("La capa se ve hasta el último cuadro del proyecto").changed() {
-                layer.out_f = if to_end { None } else { Some(layer.out_frame(len)) };
+                new_out = Some(if to_end { None } else { Some(layer.out_frame(len)) });
             }
         });
         if let Some(o) = layer.out_f {
@@ -868,8 +882,7 @@ impl LeonApp {
                 ui.add_space(52.0);
                 let mut b = o + 1;
                 if ui.add(egui::DragValue::new(&mut b).range((layer.in_f + 1)..=len.max(1))).changed() {
-                    layer.out_f = Some(b - 1);
-                    layer.clamp_video_out(fps);
+                    new_out = Some(Some(b - 1));
                 }
             });
         }
@@ -881,9 +894,22 @@ impl LeonApp {
                 }
             }
         });
-        if shift != 0 {
+        // La barra se cambia en el modelo: así su pareja enlazada va con ella. Arrastrar un número ya se puede deshacer.
+        let mut done = true;
+        if let Some(f) = new_in {
+            done &= self.project.trim_layer_in(cl, f);
+        }
+        if let Some(o) = new_out {
+            done &= self.project.trim_layer_out(cl, o);
+        }
+        if !done {
+            self.say(LINK_LOCKED);
+        }
+        if shift != 0 && self.project.link_blocked(cl) {
+            self.say(LINK_LOCKED);
+        } else if shift != 0 {
             self.checkpoint();
-            self.project.layers[cl].shift_time(shift);
+            self.project.shift_layer(cl, shift);
         }
     }
     /// Dibuja en `rect` el plano del cuadro (`shot`) y, si hay una transición en curso, su resultado, con el número del plano y el
@@ -1014,6 +1040,7 @@ impl LeonApp {
                     row(ui, "En el video", format!("{} de {}", shown + 1, v.frames));
                     row(ui, "Velocidad", if v.per_frame { "Cuadro por cuadro".into() } else { "Conserva la duración".to_string() });
                 }
+                self.video_actions(ui);
                 if self.layer().kind == LayerKind::Solid {
                     panel_header(ui, "Color de fondo");
                     let cl = self.cl;
