@@ -9,10 +9,8 @@ fn heading(ui: &mut egui::Ui, t: &str) {
 }
 
 impl LeonApp {
-    fn export_mp4(&mut self, a: u32, b: u32, scale: f32) {
-        if self.exporting() {
-            return;
-        }
+    /// ffmpeg: el que ya se conoce, el que se encuentre o el que indique la persona.
+    pub(super) fn ensure_ffmpeg(&mut self) -> Option<PathBuf> {
         if self.ffmpeg.as_ref().map_or(true, |p| !p.is_file()) {
             self.ffmpeg = render::find_ffmpeg();
         }
@@ -22,7 +20,14 @@ impl LeonApp {
                 .add_filter("ffmpeg", &["exe"])
                 .pick_file();
         }
-        let Some(ff) = self.ffmpeg.clone() else {
+        self.ffmpeg.clone()
+    }
+
+    fn export_mp4(&mut self, a: u32, b: u32, scale: f32) {
+        if self.exporting() {
+            return;
+        }
+        let Some(ff) = self.ensure_ffmpeg() else {
             self.finish_export(false, "Falta ffmpeg para exportar vídeo", "ffmpeg es gratuito (ffmpeg.org). Instálalo con «winget install Gyan.FFmpeg» y vuelve a abrir LeonToon, o indica dónde está ffmpeg.exe.", None);
             return;
         };

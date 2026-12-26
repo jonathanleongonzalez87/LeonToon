@@ -117,6 +117,7 @@ impl LeonApp {
         self.sync_brush_tex(&ctx);
         self.ensure_active_paper_texture(&ctx);
         self.sm_prepare(&ctx);
+        self.video_prepare(&ctx);
         let painter = ui.painter_at(rect);
         // Mesa de luz: el gris del fondo va de 0 (negro) a 100 (blanco).
         let g = (self.light_gray / 100.0 * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -321,6 +322,9 @@ impl LeonApp {
             }
             if layer.kind == LayerKind::StopMotion && !blended {
                 self.paint_stopmotion(painter, li, layer, origin, z, f, alpha, live, op);
+            }
+            if layer.kind == LayerKind::Video && !blended {
+                self.paint_video(painter, li, layer, origin, z, f, alpha);
             }
             if let (false, Some(d)) = (blended, layer.drawing_at(f)) {
                 paint_raster(painter, d, &map, alpha, 0);

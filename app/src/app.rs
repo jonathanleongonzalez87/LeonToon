@@ -42,6 +42,7 @@ mod slots;
 mod smroom;
 mod smui;
 mod smview;
+mod videoui;
 mod hud;
 mod view3d;
 mod viewrot;
@@ -195,6 +196,7 @@ struct Meta {
     sb: Vec<[String; 6]>,
     durs: Vec<u32>,
     range: Option<(u32, u32)>,
+    video_starts: Vec<Option<u32>>,
 }
 
 fn meta_of(p: &Project) -> Meta {
@@ -203,6 +205,7 @@ fn meta_of(p: &Project) -> Meta {
         bg: p.background,
         palettes: p.palettes.clone(),
         layers: p.layers.iter().map(|l| (l.name.clone(), l.visible, l.locked, l.opacity, l.tracks.clone(), (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion))).collect(),
+        video_starts: p.layers.iter().map(|l| l.video.as_ref().map(|v| v.start)).collect(),
         sb: p
             .storyboard
             .iter()
@@ -225,6 +228,11 @@ fn apply_meta(p: &mut Project, m: &Meta) {
         l.opacity = *o;
         l.tracks = x.clone();
         (l.in_f, l.out_f, l.solo, l.shy, l.label, l.blend, l.onion) = *bar;
+    }
+    for (l, start) in p.layers.iter_mut().zip(&m.video_starts) {
+        if let (Some(v), Some(s)) = (l.video.as_mut(), start) {
+            v.start = *s;
+        }
     }
     for ((s, t), d) in p.storyboard.iter_mut().zip(&m.sb).zip(&m.durs) {
         [s.title, s.action, s.dialogue, s.camera, s.trans, s.notes] = t.clone();
@@ -419,6 +427,7 @@ pub struct LeonApp {
     audio: crate::audio::State,
     /// La exportación en marcha o el resultado de la última (barra de avance y mensaje del panel de exportación).
     export: exportjob::ExportState,
+    video: videoui::State,
     /// Rueda acumulada para dar un paso de zoom por muesca.
     wheel_acc: f32,
 
@@ -851,6 +860,7 @@ impl LeonApp {
             sbt_vz: 1.0,
             audio: Default::default(),
             export: Default::default(),
+            video: Default::default(),
             wheel_acc: 0.0,
             sb_sel: 0,
             sb_zoom: 260.0,
@@ -1224,6 +1234,7 @@ impl LeonApp {
         // Las secuencias Stop Motion guardan su carpeta relativa a la del proyecto: se recalcula al guardar en otro sitio.
         let pdir = p.parent().map(|d| d.to_path_buf());
         for l in &mut self.project.layers {
+            l.refresh_video_paths(pdir.as_deref());
             if let Some(r) = l.stopmotion.as_mut() {
                 r.refresh_paths(pdir.as_deref());
             }
@@ -1299,6 +1310,7 @@ impl LeonApp {
         }
         self.set_room_idx(0);
         self.stage = start::Stage::Work;
+        self.video_after_load();
     }
 
     fn perform(&mut self, ctx: &egui::Context, a: Pending) {

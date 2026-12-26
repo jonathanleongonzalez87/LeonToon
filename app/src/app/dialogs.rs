@@ -19,7 +19,7 @@ impl LeonApp {
     fn add_layer_menu(&mut self, ctx: &egui::Context) {
         let Some(at) = self.add_menu else { return };
         let screen = ctx.screen_rect();
-        let pos = Pos2::new(at.x.min(screen.max.x - 250.0).max(screen.min.x + 4.0), at.y.min(screen.max.y - 290.0).max(screen.min.y + 4.0));
+        let pos = Pos2::new(at.x.min(screen.max.x - 250.0).max(screen.min.x + 4.0), at.y.min(screen.max.y - 420.0).max(screen.min.y + 4.0));
         let mut pick: Option<LayerKind> = None;
         let out = egui::Area::new(egui::Id::new("add_layer_menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
             egui::Frame::default()

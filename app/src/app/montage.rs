@@ -1281,6 +1281,7 @@ impl LeonApp {
             Act::BarIn(li, f) => {
                 let (len, fps) = (self.project.length, self.project.fps.max(1) as f32);
                 self.project.layers[li].trim_in(f, len, fps);
+                self.project.layers[li].clamp_video_out(self.project.fps);
             }
             Act::BarOut(li, f) => {
                 let len = self.project.length;
@@ -1288,6 +1289,7 @@ impl LeonApp {
                 let l = &mut self.project.layers[li];
                 let o = f.clamp(l.in_f, last);
                 l.out_f = if o >= last { None } else { Some(o) };
+                l.clamp_video_out(self.project.fps);
             }
             Act::Split(li, f) => self.mt_split(f, Some(li)),
             Act::BarShift(li, d) => {

@@ -755,7 +755,7 @@ impl LeonApp {
     }
     pub(super) fn column_panel(&mut self, ui: &mut egui::Ui) {
         let cl = self.cl;
-        let len = self.project.length;
+        let (len, fps) = (self.project.length, self.project.fps.max(1));
         let mut shift = 0i32;
         let layer = &mut self.project.layers[cl];
         // Una capa de audio solo tiene lo que tiene sentido en el sonido: nombre, M (mute), S (solo), etiqueta y barra.
@@ -847,11 +847,16 @@ impl LeonApp {
             ui.label(RichText::new("Entrada").color(MU));
             let mut a = layer.in_f + 1;
             if ui.add(egui::DragValue::new(&mut a).range(1..=len.max(1))).changed() {
-                layer.in_f = (a - 1).min(layer.out_frame(len));
+                if layer.video.is_some() {
+                    layer.trim_in(a - 1, len, fps as f32);
+                } else {
+                    layer.in_f = (a - 1).min(layer.out_frame(len));
+                }
             }
             ui.label(RichText::new("Salida").color(MU));
             let mut to_end = layer.out_f.is_none();
-            if ui.checkbox(&mut to_end, "al final").on_hover_text("La capa se ve hasta el último cuadro del proyecto").changed() {
+            // Un video acaba donde acaba su último cuadro: no puede seguir «al final».
+            if layer.video.is_none() && ui.checkbox(&mut to_end, "al final").on_hover_text("La capa se ve hasta el último cuadro del proyecto").changed() {
                 layer.out_f = if to_end { None } else { Some(layer.out_frame(len)) };
             }
         });
@@ -861,6 +866,7 @@ impl LeonApp {
                 let mut b = o + 1;
                 if ui.add(egui::DragValue::new(&mut b).range((layer.in_f + 1)..=len.max(1))).changed() {
                     layer.out_f = Some(b - 1);
+                    layer.clamp_video_out(fps);
                 }
             });
         }
@@ -997,6 +1003,13 @@ impl LeonApp {
                 }
                 if self.layer().kind == LayerKind::Text {
                     self.text_panel(ui);
+                }
+                if let Some(v) = &self.layer().video {
+                    let shown = self.layer().video_frame(self.frame, self.project.fps).unwrap_or(0);
+                    panel_header(ui, "Video");
+                    row(ui, "Archivo", v.name.clone());
+                    row(ui, "En el video", format!("{} de {}", shown + 1, v.frames));
+                    row(ui, "Velocidad", if v.per_frame { "Cuadro por cuadro".into() } else { "Conserva la duración".to_string() });
                 }
                 if self.layer().kind == LayerKind::Solid {
                     panel_header(ui, "Color de fondo");

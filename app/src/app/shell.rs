@@ -63,6 +63,7 @@ impl LeonApp {
         self.sync_animatic();
         self.audio_prepare();
         self.poll_export(ctx);
+        self.video_poll(ctx);
         self.title_bar(ctx);
         self.status_bar(ctx);
         egui::CentralPanel::default()

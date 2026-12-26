@@ -367,12 +367,16 @@ impl LeonApp {
             if resp.dragged() {
                 let d = (((p.x - o.x - NAME_W) / cell_w).floor() as i64 - f0) as i32;
                 let last = len.saturating_sub(1);
+                let fps = self.project.fps.max(1);
                 let l = &mut self.project.layers[li];
                 match part {
+                    // En un video, mover el borde izquierdo recorta: se empieza a ver desde más adelante.
+                    0 if l.video.is_some() => l.trim_in((bi0 as i64 + d as i64).max(0) as u32, len, fps as f32),
                     0 => l.in_f = (bi0 as i64 + d as i64).clamp(0, l.out_frame(len) as i64) as u32,
                     2 => {
                         let o2 = (bo0 as i64 + d as i64).clamp(l.in_f as i64, last as i64) as u32;
                         l.out_f = if o2 >= last { None } else { Some(o2) };
+                        l.clamp_video_out(fps);
                     }
                     _ => {
                         let diff = d - applied;

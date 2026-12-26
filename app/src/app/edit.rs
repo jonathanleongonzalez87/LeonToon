@@ -200,6 +200,11 @@ impl LeonApp {
             self.import_audio();
             return;
         }
+        // Y una de video, eligiendo el video (llega con su capa de audio).
+        if kind == LayerKind::Video {
+            self.import_video();
+            return;
+        }
         self.checkpoint();
         self.lsel.clear();
         let name = self.unique_layer_name(kind.label());
