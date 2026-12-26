@@ -41,3 +41,33 @@ fn an_example_opens_directly_when_there_is_nothing_to_lose() {
     app.pick_example(&ctx, Example::Ball);
     assert!(app.pending.is_none() && app.project.fps != 7);
 }
+
+// ---------- 2. «No guardar» ----------
+
+#[test]
+fn discarding_keeps_the_project_unsaved_until_something_replaces_it() {
+    let ctx = egui::Context::default();
+    // «Nuevo» y después «Cancelar» en el diálogo; o un archivo que no se puede abrir: el proyecto sigue ahí, sin guardar.
+    let missing = std::env::temp_dir().join("leontoon_no_existe").join("nada.ltoon");
+    for action in [Pending::New, Pending::OpenPath(missing)] {
+        let mut app = app();
+        app.project = marked(7);
+        app.dirty = true;
+        app.discard_and_continue(&ctx, action);
+        assert_eq!(app.project.fps, 7);
+        assert!(app.dirty, "lo que sigue sin guardar no puede darse por limpio");
+    }
+}
+
+#[test]
+fn discarding_and_completing_the_action_leaves_a_clean_project() {
+    let ctx = egui::Context::default();
+    let mut app = app();
+    app.project = marked(7);
+    app.dirty = true;
+    app.discard_and_continue(&ctx, Pending::Example(Example::Ball));
+    assert!(!app.dirty && app.pending.is_none() && app.project.fps != 7);
+    app.dirty = true;
+    app.discard_and_continue(&ctx, Pending::Quit);
+    assert!(app.allow_close, "salir sin guardar cierra la ventana");
+}
