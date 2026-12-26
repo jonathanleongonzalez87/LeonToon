@@ -429,6 +429,10 @@ thread_local! {
     static RASTER_TEX: std::cell::RefCell<std::collections::HashMap<(u64, u8), (egui::TextureHandle, u64)>> = Default::default();
 }
 
+/// Memoria de vídeo para las texturas de los mapas de bits: unas 64 de 1920x1080. Las que se ven en el fotograma actual
+/// se conservan aunque entre todas pasen del tope.
+const RASTER_TEX_MAX: usize = 512 << 20;
+
 /// Textura de un mapa de bits. `tint`: 0 sin tinte, 1 papel cebolla anterior, 2 posterior.
 fn raster_tex_id(ctx: &egui::Context, r: &crate::raster::Raster, tint: u8) -> egui::TextureId {
     let now = ctx.cumulative_pass_nr();
@@ -454,9 +458,31 @@ fn raster_tex_id(ctx: &egui::Context, r: &crate::raster::Raster, tint: u8) -> eg
     })
 }
 
-/// Libera las texturas de mapas de bits que hace rato que no se muestran.
+/// Libera las texturas de mapas de bits que hace rato que no se muestran y, si las demás pasan del tope de memoria, las
+/// usadas hace más tiempo.
 pub(super) fn prune_raster_tex(now: u64) {
-    RASTER_TEX.with(|c| c.borrow_mut().retain(|_, v| now.saturating_sub(v.1) < 600));
+    prune_raster_tex_to(now, RASTER_TEX_MAX);
+}
+
+fn prune_raster_tex_to(now: u64, max: usize) {
+    RASTER_TEX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|_, v| now.saturating_sub(v.1) < 600);
+        let bytes = |t: &egui::TextureHandle| t.size()[0] * t.size()[1] * 4;
+        let mut total: usize = c.values().map(|v| bytes(&v.0)).sum();
+        if total <= max {
+            return;
+        }
+        let mut old: Vec<_> = c.iter().filter(|(_, v)| v.1 < now).map(|(k, v)| (v.1, *k, bytes(&v.0))).collect();
+        old.sort_unstable();
+        for (_, key, len) in old {
+            if total <= max {
+                break;
+            }
+            c.remove(&key);
+            total -= len;
+        }
+    });
 }
 
 /// Dibuja los píxeles de un dibujo con la transformación `map` (2D, 3D, miniaturas y papel cebolla).
@@ -709,4 +735,29 @@ fn is_convex(pts: &[Pos2]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod texture_tests {
+    use super::*;
+
+    #[test]
+    fn textures_over_the_cap_drop_the_least_recently_used() {
+        const ONE: usize = 16 * 16 * 4;
+        let ctx = egui::Context::default();
+        let rasters: Vec<_> = (0..4).map(|_| crate::raster::Raster::new(16, 16)).collect();
+        let held = || RASTER_TEX.with(|c| rasters.iter().map(|r| c.borrow().contains_key(&(r.ver, 0))).collect::<Vec<_>>());
+        // Un fotograma por mapa de bits, y al final se vuelve a ver el primero.
+        for i in [0, 1, 2, 3, 0] {
+            let _ = ctx.run(Default::default(), |ctx| {
+                raster_tex_id(ctx, &rasters[i], 0);
+            });
+        }
+        let now = ctx.cumulative_pass_nr() - 1;
+        RASTER_TEX.with(|c| assert_eq!(c.borrow()[&(rasters[0].ver, 0)].1, now));
+        prune_raster_tex_to(now, 2 * ONE);
+        assert_eq!(held(), [true, false, false, true]);
+        prune_raster_tex_to(now, 0);
+        assert_eq!(held(), [true, false, false, false], "lo que está en pantalla no se suelta");
+    }
 }
