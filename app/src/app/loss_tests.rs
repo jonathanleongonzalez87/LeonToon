@@ -71,3 +71,64 @@ fn discarding_and_completing_the_action_leaves_a_clean_project() {
     app.discard_and_continue(&ctx, Pending::Quit);
     assert!(app.allow_close, "salir sin guardar cierra la ventana");
 }
+
+// ---------- 3. Copia automática ----------
+
+/// La carpeta de datos de esta prueba, vacía.
+fn fresh_data() -> PathBuf {
+    let dir = safety::data_dir().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// La aplicación con la red de seguridad puesta, como en una ventana real.
+fn window_app() -> LeonApp {
+    let mut app = app();
+    app.shot = None;
+    app.safety = safety::Safety::start(true);
+    app
+}
+
+/// Hace la copia automática de un proyecto reconocible y espera a que termine.
+fn autosave_marked(app: &mut LeonApp, fps: u32) {
+    app.project = marked(fps);
+    app.dirty = true;
+    app.now += 1000.0;
+    app.autosave();
+    while app.safety.busy() {
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn declining_recovery_does_not_lose_the_previous_copy() {
+    let ctx = egui::Context::default();
+    let data = fresh_data();
+    // Como la deja la versión 0.8.0 tras un cierre inesperado: bloqueo y, después, la copia.
+    std::fs::write(data.join("sesion.lock"), "1234").unwrap();
+    safety::write_project(&marked(7), &data.join("autosave.ltoon"), false).unwrap();
+    let mut app = window_app();
+    assert!(app.safety.offer_recovery, "la copia de 0.8.0 se sigue ofreciendo");
+    app.safety.offer_recovery = false; // «Empezar sin recuperar»
+    autosave_marked(&mut app, 13);
+    app.perform(&ctx, Pending::Recover);
+    assert_eq!(app.project.fps, 7, "Archivo > Recuperar trae la copia que se dejó para más tarde");
+    assert!(app.path.is_none() && app.dirty);
+}
+
+#[test]
+fn two_windows_do_not_share_the_copy_or_the_lock() {
+    let ctx = egui::Context::default();
+    fresh_data();
+    let mut a = window_app();
+    autosave_marked(&mut a, 7);
+    let mut b = window_app();
+    assert!(!b.safety.offer_recovery, "la otra ventana sigue abierta: no hubo cierre inesperado");
+    autosave_marked(&mut b, 13);
+    a.perform(&ctx, Pending::Recover);
+    assert_eq!(a.project.fps, 7, "cada ventana conserva su copia");
+    drop(a);
+    let c = window_app();
+    assert!(!c.safety.offer_recovery, "cerrar una ventana no deja rastro de fallo en las demás");
+}

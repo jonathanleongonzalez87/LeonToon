@@ -1,6 +1,7 @@
 //! Interfaz de LeonToon: estado de la aplicación, salas y ciclo principal.
 
 mod catalog;
+mod copies;
 mod canvas;
 mod dialogs;
 mod dialogui;
@@ -958,6 +959,9 @@ impl LeonApp {
         };
         app.set_room_idx(room_idx);
         app.status = "LeonToon listo · funciona sin conexión. Pulsa F1 para ver la guía rápida.".into();
+        if let Some(n) = app.safety.notice.take() {
+            app.say(n);
+        }
         app.adopt_project_brush();
         // Para capturas: LEONTOON_PRESET="Categoría/Nombre" aplica ese pincel guardado; LEONTOON_USERPRESETS=1
         // añade dos pinceles propios al proyecto (sin tocar la biblioteca del usuario).
@@ -1255,10 +1259,6 @@ impl LeonApp {
 
     // ---------- Archivos ----------
 
-    fn autosave_path() -> Option<PathBuf> {
-        Some(safety::data_dir()?.join("autosave.ltoon"))
-    }
-
     fn save(&mut self) -> bool {
         match self.path.clone() {
             Some(p) => self.save_to(&p),
@@ -1326,6 +1326,17 @@ impl LeonApp {
         }
     }
 
+    /// Abre una copia de seguridad como proyecto sin guardar y sin archivo propio: así nada la pisa al guardar.
+    fn load_copy(&mut self, copy: &Path, base_dir: Option<PathBuf>) -> Result<(), String> {
+        let mut proj = safety::read_project(copy)?;
+        proj.base_dir = base_dir;
+        self.project = proj;
+        self.path = None;
+        self.after_load();
+        self.dirty = true;
+        Ok(())
+    }
+
     fn after_load(&mut self) {
         self.sm.clear();
         self.sm_thumbs.clear();
@@ -1381,15 +1392,15 @@ impl LeonApp {
             Pending::OpenPath(p) => {
                 self.load_from(&p);
             }
-            Pending::Recover => match Self::autosave_path() {
-                Some(p) if p.exists() => {
-                    if self.load_from(&p) {
-                        self.path = None;
-                        self.dirty = true;
+            Pending::Recover => match self.safety.recovery_source() {
+                Some(p) => match self.load_copy(&p, None) {
+                    Ok(()) => {
+                        self.safety.crashed = None;
                         self.say("Copia automática recuperada. Guárdala con «Guardar como…».");
                     }
-                }
-                _ => self.say("No hay ninguna copia automática."),
+                    Err(e) => self.say(format!("No se pudo abrir la copia automática: {e}")),
+                },
+                None => self.say("No hay ninguna copia automática."),
             },
             Pending::Quit => {
                 self.allow_close = true;
@@ -1499,7 +1510,8 @@ impl LeonApp {
         self.handle_shortcuts(ctx);
         self.advance_playback(ctx);
         self.shell(ctx);
-        if self.stage == start::Stage::Home {
+        // La pantalla de inicio taparía la pregunta de recuperar.
+        if self.stage == start::Stage::Home && !self.safety.offer_recovery {
             self.home(ctx);
         }
         self.dialogs(ctx);

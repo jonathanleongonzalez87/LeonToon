@@ -2,7 +2,7 @@
 //! detección de cierres inesperados, guardado de emergencia y registro de errores.
 
 use super::shell::pill;
-use super::dialogui;
+use super::{copies, dialogui};
 use super::*;
 use std::io::Write as _;
 use std::sync::Mutex;
@@ -30,20 +30,23 @@ fn real_data_dir() -> Option<PathBuf> {
     Some(base.join("LeonToon"))
 }
 
-fn lock_path() -> Option<PathBuf> {
-    data_dir().map(|d| d.join("sesion.lock"))
-}
-
 fn log_path() -> Option<PathBuf> {
     data_dir().map(|d| d.join("errores.log"))
 }
 
-fn stamp() -> String {
-    let secs = std::time::SystemTime::now()
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0);
-    // Fecha y hora UTC sencillas, sin dependencias.
+        .unwrap_or(0)
+}
+
+fn stamp() -> String {
+    stamp_of(now_secs())
+}
+
+/// Fecha y hora UTC sencillas, sin dependencias.
+pub(super) fn stamp_of(secs: u64) -> String {
     let (days, rem) = (secs / 86_400, secs % 86_400);
     let (h, m, s) = (rem / 3600, rem % 3600 / 60, rem % 60);
     let z = days as i64 + 719_468;
@@ -144,33 +147,50 @@ pub(super) struct Safety {
     job: Option<JoinHandle<Result<(), String>>>,
     /// Había una copia automática de una sesión que no se cerró bien.
     pub offer_recovery: bool,
+    /// Esa copia; se sigue ofreciendo en Archivo > Recuperar aunque se deje para más tarde.
+    pub crashed: Option<PathBuf>,
+    /// Aviso de arranque sobre las copias.
+    pub notice: Option<String>,
     /// Texto del último fallo interno, para la ventana de aviso.
     pub crash: Option<String>,
     pub crash_saved: Option<PathBuf>,
     last_rescue: f64,
-    owns_lock: bool,
+    dir: Option<PathBuf>,
+    /// La copia y el bloqueo de esta ventana.
+    session: Option<copies::Session>,
 }
 
 impl Safety {
     pub fn start(active: bool) -> Self {
-        let mut s = Safety { job: None, offer_recovery: false, crash: None, crash_saved: None, last_rescue: -1e9, owns_lock: false };
+        let mut s = Safety { job: None, offer_recovery: false, crashed: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
         let active = active || std::env::var_os("LEONTOON_PRUEBA_FALLO").is_some();
         if !active {
             return s;
         }
-        if let (Some(lock), Some(auto)) = (lock_path(), LeonApp::autosave_path()) {
-            let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-            if let (Some(l), Some(a)) = (mtime(&lock), mtime(&auto)) {
-                // La copia se hizo durante una sesión que no llegó a cerrarse bien.
-                s.offer_recovery = a >= l;
-                log_line("La sesión anterior no se cerró correctamente");
+        if let Some(dir) = data_dir() {
+            s.crashed = copies::collect(&dir);
+            s.offer_recovery = s.crashed.is_some();
+            if copies::trim(&dir, now_secs(), s.crashed.as_deref(), false).stopped {
+                s.notice = Some(format!("Hay muchas copias antiguas en {}: no se ha borrado ninguna.", dir.join("copias").display()));
             }
-            if let Some(dir) = lock.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            s.owns_lock = std::fs::write(&lock, std::process::id().to_string()).is_ok();
+            s.session = copies::Session::open(&dir);
+            s.dir = Some(dir);
         }
         s
+    }
+
+    /// Dónde escribe esta ventana su copia automática.
+    pub fn autosave_path(&self) -> Option<PathBuf> {
+        self.session.as_ref().map(|s| s.autosave.clone())
+    }
+
+    /// Lo que abre «Recuperar»: la de la sesión que se cayó; si no, la de esta ventana o la última guardada.
+    pub fn recovery_source(&self) -> Option<PathBuf> {
+        self.crashed
+            .clone()
+            .filter(|p| p.exists())
+            .or_else(|| self.autosave_path().filter(|p| p.exists()))
+            .or_else(|| copies::latest(self.dir.as_deref()?))
     }
 
     pub fn busy(&self) -> bool {
@@ -194,11 +214,8 @@ impl Safety {
         if let Some(j) = self.job.take() {
             let _ = j.join();
         }
-        if self.owns_lock {
-            if let Some(l) = lock_path() {
-                let _ = std::fs::remove_file(l);
-            }
-            self.owns_lock = false;
+        if let Some(s) = self.session.take() {
+            s.close();
         }
     }
 }
@@ -222,7 +239,7 @@ impl LeonApp {
         }
         if self.dirty && self.gesture.is_none() && !self.safety.busy() && self.now - self.last_autosave > AUTOSAVE_SECS {
             self.last_autosave = self.now;
-            if let Some(p) = Self::autosave_path() {
+            if let Some(p) = self.safety.autosave_path() {
                 // Clonar es barato: los dibujos se comparten.
                 self.safety.spawn(self.project.clone(), p);
             }
@@ -281,7 +298,7 @@ impl LeonApp {
                         }
                     });
                     ui.label(
-                        RichText::new("Puedes recuperarla más tarde en Archivo > Recuperar copia automática.")
+                        RichText::new("Puedes recuperarla más tarde en Archivo > Recuperar copia automática.\nLas copias anteriores quedan con su fecha en la carpeta «copias» de LeonToon.")
                             .size(11.5)
                             .color(Color32::from_gray(160)),
                     );
