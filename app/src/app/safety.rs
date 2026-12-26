@@ -125,7 +125,13 @@ pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), Strin
         return Err("el archivo escrito no se pudo comprobar (¿disco lleno?)".into());
     }
     if backup && path.exists() {
-        let _ = std::fs::copy(path, path.with_extension("ltoon.bak"));
+        if std::fs::read(path).is_ok_and(|b| serde_json::from_slice::<serde::de::IgnoredAny>(&b).is_ok()) {
+            let _ = std::fs::copy(path, path.with_extension("ltoon.bak"));
+        } else {
+            // Un archivo dañado no reemplaza a la versión anterior buena: se aparta, y si no se puede, no se guarda encima.
+            std::fs::copy(path, path.with_extension(format!("ltoon.danado_{}", stamp())))
+                .map_err(|e| format!("el archivo que ya existe está dañado y no se pudo apartar ({e}); guarda con otro nombre"))?;
+        }
     }
     if std::fs::rename(&tmp, path).is_err() {
         // Algunas carpetas sincronizadas (OneDrive…) bloquean un momento el archivo: copiar en su lugar.
@@ -149,6 +155,8 @@ pub(super) struct Safety {
     pub offer_recovery: bool,
     /// Esa copia; se sigue ofreciendo en Archivo > Recuperar aunque se deje para más tarde.
     pub crashed: Option<PathBuf>,
+    /// Proyecto que no se pudo leer y tiene una versión anterior que sí.
+    pub damaged: Option<PathBuf>,
     /// Aviso de arranque sobre las copias.
     pub notice: Option<String>,
     /// Texto del último fallo interno, para la ventana de aviso.
@@ -162,7 +170,7 @@ pub(super) struct Safety {
 
 impl Safety {
     pub fn start(active: bool) -> Self {
-        let mut s = Safety { job: None, offer_recovery: false, crashed: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
+        let mut s = Safety { job: None, offer_recovery: false, crashed: None, damaged: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
         let active = active || std::env::var_os("LEONTOON_PRUEBA_FALLO").is_some();
         if !active {
             return s;
@@ -307,6 +315,29 @@ impl LeonApp {
                 self.safety.offer_recovery = false;
                 if c {
                     self.perform(ctx, Pending::Recover);
+                }
+            }
+        }
+        if let Some(path) = self.safety.damaged.clone() {
+            let mut choice = None;
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            dialogui::window(ctx, "No se pudo abrir el proyecto", None, |w| w, |ui| {
+                    ui.label(format!("«{name}» está dañado o no se puede leer."));
+                    ui.label("Hay una copia de la versión anterior. Se abre sin tocar el archivo dañado.");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if pill(ui, "Abrir la versión anterior", true).clicked() {
+                            choice = Some(true);
+                        }
+                        if pill(ui, "Cancelar", false).clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.safety.damaged = None;
+                if c {
+                    self.request(ctx, Pending::OpenBackup(path));
                 }
             }
         }

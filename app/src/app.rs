@@ -193,6 +193,7 @@ enum Pending {
     OpenPath(PathBuf),
     Example(Example),
     Recover,
+    OpenBackup(PathBuf),
     Quit,
 }
 
@@ -1321,6 +1322,9 @@ impl LeonApp {
             }
             Err(e) => {
                 self.say(format!("No se pudo abrir el archivo: {e}"));
+                if safety::read_project(&p.with_extension("ltoon.bak")).is_ok() {
+                    self.safety.damaged = Some(p.to_path_buf());
+                }
                 false
             }
         }
@@ -1401,6 +1405,10 @@ impl LeonApp {
                     Err(e) => self.say(format!("No se pudo abrir la copia automática: {e}")),
                 },
                 None => self.say("No hay ninguna copia automática."),
+            },
+            Pending::OpenBackup(p) => match self.load_copy(&p.with_extension("ltoon.bak"), p.parent().map(|d| d.to_path_buf())) {
+                Ok(()) => self.say("Versión anterior abierta. Guárdala con «Guardar como…»."),
+                Err(e) => self.say(format!("No se pudo abrir la versión anterior: {e}")),
             },
             Pending::Quit => {
                 self.allow_close = true;
@@ -1510,8 +1518,8 @@ impl LeonApp {
         self.handle_shortcuts(ctx);
         self.advance_playback(ctx);
         self.shell(ctx);
-        // La pantalla de inicio taparía la pregunta de recuperar.
-        if self.stage == start::Stage::Home && !self.safety.offer_recovery {
+        // La pantalla de inicio taparía las preguntas de recuperar un trabajo.
+        if self.stage == start::Stage::Home && !self.safety.offer_recovery && self.safety.damaged.is_none() {
             self.home(ctx);
         }
         self.dialogs(ctx);

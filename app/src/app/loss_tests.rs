@@ -132,3 +132,49 @@ fn two_windows_do_not_share_the_copy_or_the_lock() {
     let c = window_app();
     assert!(!c.safety.offer_recovery, "cerrar una ventana no deja rastro de fallo en las demás");
 }
+
+// ---------- 4. Proyecto dañado con versión anterior ----------
+
+const BROKEN: &[u8] = b"{ \"layers\": [ cortado a medias";
+
+/// Un proyecto guardado dos veces (queda el `.bak` con 7 fps) y después dañado.
+fn damaged_project() -> PathBuf {
+    let path = fresh_data().join("trabajo.ltoon");
+    safety::write_project(&marked(7), &path, true).unwrap();
+    safety::write_project(&marked(13), &path, true).unwrap();
+    std::fs::write(&path, BROKEN).unwrap();
+    path
+}
+
+#[test]
+fn a_damaged_project_offers_its_previous_version_without_touching_it() {
+    let ctx = egui::Context::default();
+    let path = damaged_project();
+    let mut app = app();
+    app.project = marked(30);
+    assert!(!app.load_from(&path));
+    assert_eq!(app.project.fps, 30, "nada se reemplaza sin que la persona lo pida");
+    assert_eq!(app.safety.damaged.as_deref(), Some(path.as_path()), "se ofrece la versión anterior");
+    app.perform(&ctx, Pending::OpenBackup(path.clone()));
+    assert_eq!(app.project.fps, 7);
+    assert!(app.path.is_none() && app.dirty, "se guarda con «Guardar como», no encima del dañado");
+    assert_eq!(std::fs::read(&path).unwrap(), BROKEN);
+}
+
+#[test]
+fn nothing_is_offered_without_a_readable_previous_version() {
+    let path = damaged_project();
+    std::fs::write(path.with_extension("ltoon.bak"), BROKEN).unwrap();
+    let mut app = app();
+    assert!(!app.load_from(&path));
+    assert!(app.safety.damaged.is_none());
+}
+
+#[test]
+fn saving_over_a_damaged_file_keeps_the_good_backup_and_the_damaged_one() {
+    let path = damaged_project();
+    safety::write_project(&marked(24), &path, true).unwrap();
+    assert_eq!(safety::read_project(&path.with_extension("ltoon.bak")).unwrap().fps, 7, "el .bak bueno no se pisa");
+    let aside = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("danado"));
+    assert_eq!(std::fs::read(aside.expect("el archivo dañado se aparta").path()).unwrap(), BROKEN);
+}
