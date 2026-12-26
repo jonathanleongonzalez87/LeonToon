@@ -2,7 +2,8 @@
 //! panel de presets del panel N (guardar, actualizar, duplicar, renombrar, mover de categoría y eliminar).
 
 use super::brushthumbs::{self, Budget, THUMB_H, THUMB_W};
-use super::shell::muted;
+use super::shell::{muted, pill};
+use super::dialogui;
 use super::*;
 use crate::brush::Gray;
 use crate::presets::{self, BrushImage, BrushPreset, BrushSetup, BrushState, PresetKey, USER_CATEGORY};
@@ -188,7 +189,7 @@ impl LeonApp {
         let total = lib.presets.len();
         let mut close = false;
         let mut bring: Option<Option<String>> = None;
-        egui::Window::new("Biblioteca de pinceles").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        dialogui::window(ctx, "Biblioteca de pinceles", None, |w| w, |ui| {
             ui.set_width(400.0);
             ui.label(RichText::new(format!("Tu biblioteca guarda {total} pinceles en este equipo. Los pinceles que guardas o importas se copian aquí; un proyecto solo lleva los que le traes, para no crecer de más.")).size(11.5).color(MU));
             ui.add_space(4.0);
@@ -208,11 +209,11 @@ impl LeonApp {
                         });
                     }
                 });
-                if offer.len() > 1 && ui.button("Traer todo").clicked() {
+                if offer.len() > 1 && pill(ui, "Traer todo", true).clicked() {
                     bring = Some(None);
                 }
             }
-            if ui.button("Cerrar").clicked() {
+            if pill(ui, "Cerrar", true).clicked() {
                 close = true;
             }
         });

@@ -1,6 +1,7 @@
 //! Capas de video en la interfaz: importar (con su avance), volver a sacar la caché que falte al abrir y ver el video en el
 //! visor. Todo lo lento (leer el video, extraerlo, decodificar cuadros) va en otros hilos: la ventana nunca espera.
 
+use super::dialogui;
 use super::shell::{muted, pill};
 use super::*;
 use crate::media::{self, Blocked, Extracted, Info, Options};
@@ -418,14 +419,14 @@ impl LeonApp {
     fn other_video_window(&mut self, ctx: &egui::Context) {
         let Some((old, path)) = &self.video.other else { return };
         let (mut yes, mut no) = (false, false);
-        egui::Window::new("Es otro video").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        dialogui::window(ctx, "Es otro video", None, |w| w, |ui| {
             ui.set_max_width(420.0);
             ui.label(format!("«{}» no es el mismo archivo que el video «{}» de la capa.", file_name(path), old.name));
             ui.label("Si lo usas, se prepara de nuevo y las capas pasan a mostrarlo (Deshacer vuelve atrás). Si no tiene sonido, la capa de audio queda vacía; si lo tiene y este no, se añade su capa.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                yes = ui.button("Usar este video").clicked();
-                no = ui.button("Cancelar").clicked();
+                yes = pill(ui, "Usar este video", true).clicked();
+                no = pill(ui, "Cancelar", false).clicked();
             });
         });
         if no {
@@ -468,7 +469,7 @@ impl LeonApp {
     fn empty_cache_window(&mut self, ctx: &egui::Context) {
         let Some(e) = &self.video.emptying else { return };
         let (mut yes, mut no) = (false, false);
-        egui::Window::new("Vaciar caché de video").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        dialogui::window(ctx, "Vaciar caché de video", None, |w| w, |ui| {
             ui.set_max_width(440.0);
             ui.label(format!("La caché ocupa {}.", size_text(e.used)));
             if e.trash > 0 {
@@ -489,11 +490,11 @@ impl LeonApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                yes = ui.add_enabled(!e.list.is_empty(), egui::Button::new("Vaciar")).clicked();
-                if ui.button("Abrir carpeta").clicked() {
+                yes = ui.add_enabled_ui(!e.list.is_empty(), |ui| pill(ui, "Vaciar", true)).inner.clicked();
+                if pill(ui, "Abrir carpeta", false).clicked() {
                     super::exportjob::open_path(&e.root, true);
                 }
-                no = ui.button("Cancelar").clicked();
+                no = pill(ui, "Cancelar", false).clicked();
             });
         });
         if yes {
@@ -557,9 +558,9 @@ impl LeonApp {
     fn import_window(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.video.import else { return };
         let (mut choice, mut cancel) = (None, ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)));
-        egui::Modal::new(egui::Id::new("importar_video")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::new("importar_video")).frame(dialogui::frame()).show(ctx, |ui| {
+            dialogui::contents(ui, "Importar video", None, |ui| {
             ui.set_width(400.0);
-            ui.label(RichText::new("Importar video").size(15.0).strong().color(TX));
             ui.label(RichText::new(&job.name).color(TX));
             ui.add_space(6.0);
             match job.info.filter(|_| job.ask) {
@@ -569,13 +570,14 @@ impl LeonApp {
                     let (keep, per) = fps_choices(&info, fps);
                     for (per_frame, (label, help), blocked) in [(false, keep, &job.blocked[0]), (true, per, &job.blocked[1])] {
                         ui.add_space(8.0);
-                        if ui.add_enabled(blocked.is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
+                        // La primera opción (conservar la duración) es la principal.
+                        if ui.add_enabled_ui(blocked.is_none(), |ui| pill(ui, label.as_ref(), !per_frame)).inner.clicked() {
                             choice = Some(per_frame);
                         }
                         muted(ui, blocked.as_ref().map_or(help, |b| b.text()));
                     }
                     ui.add_space(10.0);
-                    cancel |= ui.button("Cancelar").clicked();
+                    cancel |= pill(ui, "Cancelar", false).clicked();
                 }
                 None => {
                     ui.add(egui::ProgressBar::new(job.progress.get()).show_percentage().animate(true).desired_height(16.0));
@@ -585,6 +587,7 @@ impl LeonApp {
                     });
                 }
             }
+            });
         });
         if let Some(per_frame) = choice {
             self.start_extract(per_frame);
@@ -603,7 +606,7 @@ impl LeonApp {
     fn missing_tool_window(&mut self, ctx: &egui::Context) {
         let Some(why) = self.video.missing_tool.clone() else { return };
         let (mut search, mut close) = (false, false);
-        egui::Window::new("Falta un programa gratuito").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        dialogui::window(ctx, "Falta un programa gratuito", None, |w| w, |ui| {
             ui.set_max_width(420.0);
             ui.label("Para importar video hace falta ffmpeg. Instálalo escribiendo esto en una terminal de Windows:");
             ui.add_space(4.0);
@@ -614,11 +617,11 @@ impl LeonApp {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Copiar comando").clicked() {
+                if pill(ui, "Copiar comando", true).clicked() {
                     ui.ctx().copy_text(INSTALL.to_string());
                 }
-                search = ui.button("Ya lo tengo, buscarlo…").clicked();
-                close = ui.button("Cancelar").clicked();
+                search = pill(ui, "Ya lo tengo, buscarlo…", false).clicked();
+                close = pill(ui, "Cancelar", false).clicked();
             });
         });
         if close {
@@ -641,16 +644,16 @@ impl LeonApp {
     fn video_notices(&mut self, ctx: &egui::Context) {
         if let Some(n) = &self.video.notice {
             let mut close = false;
-            egui::Window::new("Video").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            dialogui::window(ctx, "Video", None, |w| w, |ui| {
                 ui.set_max_width(420.0);
                 ui.label(&n.text);
                 ui.horizontal(|ui| {
                     if let Some(f) = &n.folder {
-                        if ui.button("Abrir carpeta").clicked() {
+                        if pill(ui, "Abrir carpeta", false).clicked() {
                             super::exportjob::open_path(f, true);
                         }
                     }
-                    close = ui.button("Entendido").clicked();
+                    close = pill(ui, "Entendido", true).clicked();
                 });
             });
             if close {
@@ -659,20 +662,20 @@ impl LeonApp {
         }
         if !self.video.problems.is_empty() {
             let mut close = false;
-            egui::Window::new("Videos del proyecto").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, -60.0]).show(ctx, |ui| {
+            dialogui::window(ctx, "Videos del proyecto", None, |w| w.anchor(Align2::CENTER_CENTER, [0.0, -60.0]), |ui| {
                 ui.set_max_width(440.0);
                 for p in &self.video.problems {
                     ui.label(format!("• {p}"));
                 }
                 ui.add_space(6.0);
-                close = ui.button("Entendido").clicked();
+                close = pill(ui, "Entendido", true).clicked();
             });
             if close {
                 self.video.problems.clear();
             }
         }
         if let (Some(name), Some(regen)) = (&self.video.preparing, &self.video.regen) {
-            egui::Window::new("Preparando video").collapsible(false).resizable(false).anchor(Align2::RIGHT_BOTTOM, [-12.0, -34.0]).show(ctx, |ui| {
+            dialogui::window(ctx, "Preparando video", None, |w| w.anchor(Align2::RIGHT_BOTTOM, [-12.0, -34.0]), |ui| {
                 ui.set_width(280.0);
                 ui.label(format!("«{name}»"));
                 ui.add(egui::ProgressBar::new(regen.progress.get()).show_percentage().animate(true).desired_height(14.0));

@@ -1,6 +1,8 @@
 //! Red de seguridad: escritura segura de archivos, copia automática en segundo plano,
 //! detección de cierres inesperados, guardado de emergencia y registro de errores.
 
+use super::shell::pill;
+use super::dialogui;
 use super::*;
 use std::io::Write as _;
 use std::sync::Mutex;
@@ -257,19 +259,15 @@ impl LeonApp {
     pub(super) fn safety_dialogs(&mut self, ctx: &egui::Context) {
         if self.safety.offer_recovery {
             let mut choice = None;
-            egui::Window::new("Recuperar tu trabajo")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+            dialogui::window(ctx, "Recuperar tu trabajo", None, |w| w, |ui| {
                     ui.label("La última vez LeonToon se cerró de forma inesperada.");
                     ui.label("Hay una copia automática con tu trabajo más reciente.");
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(RichText::new("Recuperar").strong()).clicked() {
+                        if pill(ui, "Recuperar", true).clicked() {
                             choice = Some(true);
                         }
-                        if ui.button("Empezar sin recuperar").clicked() {
+                        if pill(ui, "Empezar sin recuperar", false).clicked() {
                             choice = Some(false);
                         }
                     });
@@ -288,11 +286,7 @@ impl LeonApp {
         }
         if let Some(msg) = self.safety.crash.clone() {
             let mut close = false;
-            egui::Window::new("Algo salió mal")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+            dialogui::window(ctx, "Algo salió mal", None, |w| w, |ui| {
                     ui.label("LeonToon encontró un error interno, pero tu trabajo está a salvo.");
                     if let Some(p) = &self.safety.crash_saved {
                         ui.label(format!("Se guardó una copia de emergencia en:\n{}", p.display()));
@@ -301,7 +295,7 @@ impl LeonApp {
                     ui.add_space(4.0);
                     ui.label(RichText::new(format!("Detalle: {msg}")).size(11.0).color(Color32::from_gray(150)));
                     ui.add_space(6.0);
-                    if ui.button(RichText::new("Entendido").strong()).clicked() {
+                    if pill(ui, "Entendido", true).clicked() {
                         close = true;
                     }
                 });

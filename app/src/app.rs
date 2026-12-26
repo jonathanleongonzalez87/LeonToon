@@ -3,6 +3,7 @@
 mod catalog;
 mod canvas;
 mod dialogs;
+mod dialogui;
 mod commands;
 mod edit;
 mod icons;
@@ -1063,6 +1064,13 @@ impl LeonApp {
             use crate::vector::bezier::Node;
             let k = |p: [f32; 2], o: [f32; 2]| Node { p, hin: [2.0 * p[0] - o[0], 2.0 * p[1] - o[1]], hout: o, pr: 1.0, smooth: true };
             app.pen_path = Some(penui::PenPath { nodes: vec![k([300.0, 400.0], [350.0, 330.0]), k([520.0, 380.0], [570.0, 450.0]), Node::corner([720.0, 330.0]), k([860.0, 420.0], [900.0, 480.0])], owner: (app.cl, app.frame) });
+        }
+        // Capturas: LEONTOON_DIALOGO=nuevo|sin-guardar|guia abre esa ventana.
+        match std::env::var("LEONTOON_DIALOGO").as_deref() {
+            Ok("nuevo") => app.show_new = true,
+            Ok("sin-guardar") => app.pending = Some(Pending::New),
+            Ok("guia") => app.show_help = true,
+            _ => {}
         }
         if let Ok(p) = std::env::var("LEONTOON_ABR") {
             app.abr_screenshot_demo(std::path::Path::new(&p));
