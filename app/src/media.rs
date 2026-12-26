@@ -479,7 +479,7 @@ impl Blocked {
             Blocked::Video(t) => t.clone(),
             Blocked::Full { used, need } => {
                 let gb = |b: u64| format!("{:.1}", b as f64 / (1u64 << 30) as f64).replace('.', ",");
-                format!("No cabe en la caché de video: ocupa {} GB de 5 GB y este video necesita unos {} GB. Libera espacio en su carpeta y vuelve a importar", gb(*used), gb(*need))
+                format!("No cabe en la caché de video: ocupa {} GB de 5 GB y este video necesita unos {} GB. Libera espacio con «Vaciar caché de video…» (menú Archivo) y vuelve a importar", gb(*used), gb(*need))
             }
         }
     }
@@ -513,7 +513,7 @@ fn check_limits(info: &Info, rate: f32, used: u64) -> Result<u32, Blocked> {
 
 /// Qué impide importar el video de cada forma: conservando la duración y cuadro por cuadro. Se mira antes de preguntar.
 pub fn check_import(info: &Info, base_fps: u32, root: &Path) -> [Option<Blocked>; 2] {
-    let used = used_bytes(root);
+    let used = cache_size(root).0;
     [false, true].map(|per_frame| check_limits(info, Options { per_frame, base_fps }.rate(info), used).err())
 }
 
@@ -546,7 +546,7 @@ pub fn extract(ffmpeg: &Path, root: &Path, src: &Path, info: &Info, opt: Options
         progress.set(1.0);
         return Ok(Extracted { key, frames: m.frames, audio: m.audio, from_cache: true });
     }
-    let expected = check_limits(info, rate, used_bytes(root)).map_err(|b| b.text())?;
+    let expected = check_limits(info, rate, cache_size(root).0).map_err(|b| b.text())?;
     let part = root.join(format!("{key}.{}-{}.parcial", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(root).and_then(|()| std::fs::create_dir(&part)).map_err(cache_error)?;
     let result = fill(ffmpeg, &part, src, info, opt, expected, progress).and_then(|meta| publish(root, &part, &key).map(|()| meta));
@@ -606,9 +606,9 @@ fn publish(root: &Path, part: &Path, key: &str) -> Result<(), String> {
             discard(part);
             return Ok(());
         }
-        let bin = root.join("_papelera");
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        std::fs::create_dir_all(&bin).and_then(|()| std::fs::rename(&dest, bin.join(format!("{key}-{stamp}")))).map_err(cache_error)?;
+        let bin = trash_day(root, std::time::SystemTime::now())?;
+        let stamp = nanos(std::time::SystemTime::now());
+        std::fs::rename(&dest, bin.join(format!("{key}-{stamp}"))).map_err(cache_error)?;
     }
     std::fs::rename(part, &dest).map_err(cache_error)
 }
@@ -624,6 +624,188 @@ fn discard(part: &Path) {
         }
     }
     let _ = std::fs::remove_dir(part);
+}
+
+// ---------- Vaciar la caché ----------
+
+const TRASH: &str = "_papelera";
+/// Días que pasa algo en la papelera antes de borrarse de verdad.
+const TRASH_DAYS: i64 = 7;
+/// Una extracción a medias más reciente que esto puede ser la de otra ventana del programa que sigue trabajando.
+const PARTIAL_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+/// Con más carpetas por borrar que estas, algo raro pasa: no se borra nada.
+const PURGE_BRAKE: usize = 500;
+
+/// Una carpeta de la caché que se puede vaciar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unused {
+    pub folder: String,
+    pub bytes: u64,
+    /// Lo que se le puede decir a la persona de ese video.
+    pub label: String,
+}
+
+/// ¿El nombre es de los que pone la app? La huella sola, `<huella>.<proceso>-<n>.parcial` (a medias) o, ya en la papelera,
+/// `<huella>-<marca de tiempo>`.
+fn own_folder(name: &str) -> Option<&str> {
+    let (key, rest) = (name.get(..32)?, name.get(32..)?);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let partial = rest.strip_prefix('.').and_then(|r| r.strip_suffix(".parcial")).and_then(|r| r.split_once('-')).map_or(false, |(a, b)| digits(a) && digits(b));
+    (valid_key(key) && (rest.is_empty() || partial || rest.strip_prefix('-').map_or(false, digits))).then_some(key)
+}
+
+fn own_file(name: &str) -> bool {
+    let frame = name.strip_prefix("f_").and_then(|n| n.strip_suffix(".jpg")).map_or(false, |n| n.len() == 6 && n.bytes().all(|b| b.is_ascii_digit()));
+    frame || name == AUDIO || name == META
+}
+
+/// Lo que hay en una carpeta que creó la app: sus archivos, lo que ocupan y su anotación (si terminó). `None` si es un enlace,
+/// está fuera de `parent` o tiene algo que la app no escribió: entonces no se toca.
+fn inspect(parent: &Path, name: &str) -> Option<(Vec<PathBuf>, u64, Option<Meta>)> {
+    own_folder(name)?;
+    let dir = parent.join(name);
+    let kind = std::fs::symlink_metadata(&dir).ok()?.file_type();
+    if !kind.is_dir() || kind.is_symlink() || std::fs::canonicalize(&dir).ok()?.parent()? != std::fs::canonicalize(parent).ok()? {
+        return None;
+    }
+    let meta: Option<Meta> = std::fs::read(dir.join(META)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let listed: Option<std::collections::HashSet<&str>> = meta.as_ref().map(|m| m.files.iter().map(|f| f.0.as_str()).collect());
+    let (mut files, mut bytes) = (Vec::new(), 0);
+    for e in std::fs::read_dir(&dir).ok()? {
+        let e = e.ok()?;
+        let file = e.file_name().into_string().ok()?;
+        let info = std::fs::symlink_metadata(e.path()).ok()?;
+        let registered = listed.as_ref().map_or(true, |l| file == META || l.contains(file.as_str()));
+        if !info.file_type().is_file() || !own_file(&file) || !registered {
+            return None;
+        }
+        bytes += info.len();
+        files.push(e.path());
+    }
+    Some((files, bytes, meta))
+}
+
+/// Lo que se puede vaciar de la caché: videos terminados que no están en `keep` y restos viejos de extracciones a medias.
+fn unused_folder(root: &Path, name: &str, keep: &std::collections::HashSet<String>) -> Option<Unused> {
+    let key = own_folder(name)?;
+    let (_, bytes, meta) = inspect(root, name)?;
+    let partial = name.ends_with(".parcial");
+    let label = if partial {
+        let age = std::fs::metadata(root.join(name)).ok()?.modified().ok()?.elapsed().ok()?;
+        if age < PARTIAL_AGE {
+            return None;
+        }
+        "Restos de una importación que no terminó".to_string()
+    } else {
+        // Sin anotación válida no consta que la carpeta sea de la app.
+        let m = meta.filter(|_| name == key && !keep.contains(key))?;
+        format!("Video de {}×{}, {} cuadros{}", m.width, m.height, m.frames, if m.audio { ", con sonido" } else { "" })
+    };
+    Some(Unused { folder: name.to_string(), bytes, label })
+}
+
+/// La lista de lo que «Vaciar caché» movería, sin mover nada.
+pub fn unused(root: &Path, keep: &std::collections::HashSet<String>) -> Vec<Unused> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut out: Vec<Unused> = rd.flatten().filter_map(|e| unused_folder(root, e.file_name().to_str()?, keep)).collect();
+    out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.folder.cmp(&b.folder)));
+    out
+}
+
+/// Mueve a la papelera de la caché lo que se mostró, volviendo a comprobar cada carpeta. Devuelve cuántas y cuánto ocupaban.
+pub fn move_to_trash(root: &Path, shown: &[Unused], keep: &std::collections::HashSet<String>, now: std::time::SystemTime) -> Result<(usize, u64), String> {
+    let bin = trash_day(root, now)?;
+    let (mut count, mut bytes) = (0, 0);
+    for item in shown {
+        let Some(u) = unused_folder(root, &item.folder, keep) else { continue };
+        let dest = bin.join(&u.folder);
+        // Un resto anterior con el mismo nombre no se pisa.
+        let dest = if std::fs::symlink_metadata(&dest).is_ok() { bin.join(format!("{}-{}", own_folder(&u.folder).unwrap_or_default(), nanos(now))) } else { dest };
+        match std::fs::rename(root.join(&u.folder), &dest) {
+            Ok(()) => {
+                log(&format!("Caché de video: {} a la papelera ({} bytes)", u.folder, u.bytes));
+                (count, bytes) = (count + 1, bytes + u.bytes);
+            }
+            Err(e) => log(&format!("Caché de video: no se pudo mover {}: {e}", u.folder)),
+        }
+    }
+    Ok((count, bytes))
+}
+
+fn nanos(t: std::time::SystemTime) -> u128 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+}
+
+/// La carpeta de la papelera del día, creándola. La papelera no puede ser un enlace a otro sitio.
+fn trash_day(root: &Path, now: std::time::SystemTime) -> Result<PathBuf, String> {
+    let bin = root.join(TRASH);
+    if std::fs::symlink_metadata(&bin).map_or(false, |m| !m.file_type().is_dir()) {
+        return Err("La papelera de la caché no es una carpeta: revísala y vuelve a intentarlo".into());
+    }
+    let day = bin.join(date_name(days(now)));
+    std::fs::create_dir_all(&day).map_err(cache_error)?;
+    Ok(day)
+}
+
+fn days(t: std::time::SystemTime) -> i64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_secs() / 86_400) as i64)
+}
+
+/// `AAAA-MM-DD` del día `z` contado desde 1970 (calendario gregoriano).
+fn date_name(z: i64) -> String {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + i64::from(m <= 2))
+}
+
+/// Borra de verdad lo que lleva una semana en la papelera, con las mismas comprobaciones. Lo que se sacó de ella o no es de la
+/// app se queda.
+pub fn purge_trash(root: &Path, now: std::time::SystemTime) -> usize {
+    let bin = root.join(TRASH);
+    if !std::fs::symlink_metadata(&bin).map_or(false, |m| m.file_type().is_dir()) {
+        return 0;
+    }
+    let today = days(now);
+    // Solo las carpetas con nombre de fecha, y de hace al menos una semana.
+    let old: Vec<PathBuf> = (TRASH_DAYS..TRASH_DAYS + 730)
+        .map(|ago| bin.join(date_name(today - ago)))
+        .filter(|d| std::fs::symlink_metadata(d).map_or(false, |m| m.file_type().is_dir()))
+        .collect();
+    let found: Vec<(PathBuf, String)> = old
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(move |e| Some((d.clone(), e.file_name().into_string().ok()?))))
+        .collect();
+    if found.len() > PURGE_BRAKE {
+        log(&format!("Caché de video: hay {} carpetas en la papelera, demasiadas; no se borra nada", found.len()));
+        return 0;
+    }
+    let mut gone = 0;
+    for (day, name) in found {
+        let Some((files, bytes, _)) = inspect(&day, &name) else { continue };
+        for f in files {
+            let _ = std::fs::remove_file(f);
+        }
+        if std::fs::remove_dir(day.join(&name)).is_ok() {
+            log(&format!("Caché de video: {name} borrado de la papelera ({bytes} bytes)"));
+            gone += 1;
+        }
+    }
+    for day in old {
+        let _ = std::fs::remove_dir(day); // solo si quedó vacía
+    }
+    gone
+}
+
+/// Lo que ocupan los videos en uso o por vaciar, y lo que espera en la papelera.
+pub fn cache_size(root: &Path) -> (u64, u64) {
+    let trash = used_bytes(&root.join(TRASH));
+    (used_bytes(root).saturating_sub(trash), trash)
 }
 
 // ---------- En el proyecto ----------
@@ -888,6 +1070,71 @@ pub mod tests {
         let again = extract(&ff, &root, &src, &info, keep(24), &Progress::default()).unwrap();
         assert!(!again.from_cache && again.key == first.key);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Una carpeta de caché como las que deja una extracción.
+    fn fake_cache(root: &Path, key: &str) -> PathBuf {
+        let dir = root.join(key);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(frame_file(0)), [1; 100]).unwrap();
+        let meta = Meta { version: 1, frames: 1, width: 320, height: 180, audio: false, files: vec![(frame_file(0), 100)] };
+        std::fs::write(dir.join(META), serde_json::to_vec(&meta).unwrap()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn emptying_the_cache_only_moves_what_the_app_made_and_nothing_uses() {
+        let d = temp("vaciar");
+        let root = d.join("video");
+        let key = |c: char| c.to_string().repeat(32);
+        for c in ['a', 'b', 'c', 'd'] {
+            fake_cache(&root, &key(c));
+        }
+        // La «b» la usa el proyecto; la «c» tiene un archivo ajeno; la «d», una carpeta dentro.
+        std::fs::write(root.join(key('c')).join("foto de las vacaciones.jpg"), b"x").unwrap();
+        std::fs::create_dir(root.join(key('d')).join("otra")).unwrap();
+        // Ajenos en la raíz, una carpeta con nombre de huella sin anotación y unos restos recientes.
+        std::fs::write(root.join("apuntes.txt"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("mis cosas")).unwrap();
+        std::fs::create_dir_all(root.join(key('e'))).unwrap();
+        std::fs::create_dir_all(root.join(format!("{}.12-0.parcial", key('f')))).unwrap();
+        let keep = std::collections::HashSet::from([key('b')]);
+        let shown = unused(&root, &keep);
+        assert_eq!(shown.iter().map(|u| u.folder.clone()).collect::<Vec<_>>(), vec![key('a')]);
+        assert!(shown[0].label.contains("320×180") && shown[0].bytes > 100);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 8, "mirar no mueve nada");
+
+        let now = std::time::SystemTime::now();
+        assert_eq!(move_to_trash(&root, &shown, &keep, now).unwrap(), (1, shown[0].bytes));
+        let day = root.join("_papelera").join(date_name(days(now)));
+        assert!(!root.join(key('a')).exists() && day.join(key('a')).join(frame_file(0)).is_file());
+        assert!(root.join(key('b')).exists() && root.join(key('c')).exists() && root.join("apuntes.txt").is_file());
+        assert_eq!(cache_size(&root).1, shown[0].bytes);
+        // Si entre mirar y confirmar la carpeta pasó a usarse, no se mueve.
+        fake_cache(&root, &key('a'));
+        let shown = unused(&root, &keep);
+        assert_eq!(move_to_trash(&root, &shown, &std::collections::HashSet::from([key('a'), key('b')]), now).unwrap(), (0, 0));
+
+        // A los seis días sigue ahí; a los siete se borra, salvo lo que tenga algo ajeno.
+        let later = |n: u64| now + std::time::Duration::from_secs(n * 86_400);
+        assert_eq!(purge_trash(&root, later(6)), 0);
+        fake_cache(&day, &key('9'));
+        std::fs::write(day.join(key('9')).join("rescatado.txt"), b"x").unwrap();
+        assert_eq!(purge_trash(&root, later(7)), 1);
+        assert!(!day.join(key('a')).exists() && day.join(key('9')).join("rescatado.txt").is_file());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn dates_and_folder_names_of_the_bin() {
+        assert_eq!((date_name(0), date_name(20_812), date_name(19_782)), ("1970-01-01".into(), "2026-12-25".into(), "2024-02-29".into()));
+        let k = "a".repeat(32);
+        for ok in [k.clone(), format!("{k}.4-0.parcial"), format!("{k}-123")] {
+            assert_eq!(own_folder(&ok), Some(k.as_str()), "{ok}");
+        }
+        for bad in [format!("{k}.parcial"), format!("{k}x"), "_papelera".into(), "a".repeat(31)] {
+            assert_eq!(own_folder(&bad), None, "{bad}");
+        }
     }
 
     #[test]
