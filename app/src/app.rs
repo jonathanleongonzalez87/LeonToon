@@ -32,6 +32,8 @@ mod strokeui;
 mod penui;
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod loss_tests;
 mod papers;
 mod panelsize;
 mod context;
@@ -176,11 +178,19 @@ enum Gesture {
     NodeDrag { idx: usize, part: u8 },
 }
 
+#[derive(Clone, Copy)]
+enum Example {
+    Ball,
+    StopMotion,
+    Animatic,
+}
+
 #[derive(Clone)]
 enum Pending {
     New,
     Open,
     OpenPath(PathBuf),
+    Example(Example),
     Recover,
     Quit,
 }
@@ -1358,6 +1368,7 @@ impl LeonApp {
     fn perform(&mut self, ctx: &egui::Context, a: Pending) {
         match a {
             Pending::New => self.show_new = true,
+            Pending::Example(ex) => self.open_example(ex),
             Pending::Open => {
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title("Abrir proyecto")

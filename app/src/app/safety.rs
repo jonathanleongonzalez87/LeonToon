@@ -15,6 +15,15 @@ pub(super) const AUTOSAVE_SECS: f64 = 30.0;
 static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn data_dir() -> Option<PathBuf> {
+    // En las pruebas, una carpeta temporal por hilo: nunca la carpeta real de la persona.
+    #[cfg(test)]
+    return Some(std::env::temp_dir().join(format!("leontoon_datos_prueba_{}_{:?}", std::process::id(), std::thread::current().id())));
+    #[cfg(not(test))]
+    real_data_dir()
+}
+
+#[cfg(not(test))]
+fn real_data_dir() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
