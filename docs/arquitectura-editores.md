@@ -179,5 +179,5 @@ Editor del grupo Monitores (`Editor::AudioVu`, id `audio_vu`, `app/vumeter.rs`).
 Cuando una capa es muy larga y su borde queda lejos, se corta en vez de arrastrar el extremo:
 
 - **Herramienta ✂ Cuchilla** (cabecera del montaje): un clic en una barra la corta en ese cuadro; una línea muestra dónde cortaría. Esc sale.
-- **Ctrl + Mayús + D** (como en After Effects): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté mientras la sala tenga el montaje. No activa la cuchilla. **Ctrl + D** duplica la capa.
+- **Ctrl + Mayús + D** (como en el software profesional de motion graphics): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté mientras la sala tenga el montaje. No activa la cuchilla. **Ctrl + D** duplica la capa.
 - `Project::split_layer`: la capa conserva lo anterior (hasta el cuadro anterior al corte) y una copia, encima, lo siguiente. En un audio, la segunda parte sigue desde el mismo punto del archivo (`offset`). Las claves son absolutas, así que ambas partes se ven y suenan igual que antes. Es un solo paso de deshacer.

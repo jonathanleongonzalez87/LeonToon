@@ -1,8 +1,8 @@
-//! Pinceles de Photoshop (`.abr`): lectura de las versiones 1, 2 y 6.x, y escritura de la versión 2.
+//! Pinceles `.abr`: lectura de las versiones 1, 2 y 6.x, y escritura de la versión 2.
 //!
 //! Qué se lee de verdad:
-//! - **v6.x (Photoshop CS y posteriores):** las formas muestreadas (sección `samp`, con compresión RLE o sin ella)
-//!   y los pinceles con sus parámetros (sección `desc`, descriptores de Photoshop). Probado con un archivo real.
+//! - **v6.x (versiones modernas del formato):** las formas muestreadas (sección `samp`, con compresión RLE o sin ella)
+//!   y los pinceles con sus parámetros (sección `desc`, descriptores del formato). Probado con un archivo real.
 //! - **v1 y v2 (clásicos):** formas muestreadas y pinceles calculados (diámetro, dureza, espaciado, ángulo, redondez).
 //!   Implementado según la especificación publicada; sin archivos reales a mano para probarlo.
 //! - Los patrones (`patt`) y la jerarquía de carpetas (`phry`) no se importan, y se avisa.
@@ -26,7 +26,7 @@ pub use write::export_v2;
 const MAX_TIP_SIDE: u32 = 2048;
 /// Máximo de pinceles que se importan de un archivo.
 const MAX_PRESETS: usize = 5000;
-/// Tamaño máximo con el que se importa un pincel. Photoshop guarda los pinceles de forma con el tamaño de su imagen (cientos de píxeles),
+/// Tamaño máximo con el que se importa un pincel. El formato guarda los pinceles de forma con el tamaño de su imagen (cientos de píxeles),
 /// que en LeonToon sería enorme al elegirlos: se reduce a este y el tamaño se ajusta en el panel.
 pub const IMPORT_MAX_SIZE: f32 = 40.0;
 /// Tope de bytes que se leen de una sección (contra archivos que mienten sobre su largo).
@@ -203,7 +203,7 @@ fn pct(v: Option<&V>) -> Option<f64> {
     v.and_then(|v| v.num())
 }
 
-/// Control de una propiedad dinámica de Photoshop: 0 apagado, 2 presión del lápiz, 3 inclinación.
+/// Control de una propiedad dinámica del ABR: 0 apagado, 2 presión del lápiz, 3 inclinación.
 fn control_of(dynamic: &V, what: &str, notes: &mut Vec<String>) -> Control {
     let t = dynamic.get("bVTy").and_then(|v| v.num()).unwrap_or(0.0) as i32;
     match t {
@@ -370,13 +370,13 @@ fn brush_from_preset(p: &V, tips: &HashMap<String, Gray>) -> Imported {
     // ---- Bordes húmedos ----
     if p.get("Wtdg").and_then(|v| v.bool()).unwrap_or(false) {
         params.wet_edges = 1.0;
-        notes.push("Bordes húmedos: Photoshop no guarda la cantidad; se usa el máximo".into());
+        notes.push("Bordes húmedos: el formato no guarda la cantidad; se usa el máximo".into());
     }
 
     // ---- Lo que no existe en LeonToon ----
     if p.get("useTexture").and_then(|v| v.bool()).unwrap_or(false) {
         let pat = p.get("Txtr").and_then(|t| t.get("Nm  ")).and_then(|v| v.text()).unwrap_or("sin nombre");
-        notes.push(format!("Textura de patrón «{pat}»: los patrones de Photoshop no se importan"));
+        notes.push(format!("Textura de patrón «{pat}»: los patrones del formato no se importan"));
     }
     if p.get("brushProjection").and_then(|v| v.bool()).unwrap_or(false) {
         notes.push("Proyección del pincel: no existe en LeonToon".into());
@@ -385,7 +385,7 @@ fn brush_from_preset(p: &V, tips: &HashMap<String, Gray>) -> Imported {
         notes.push("Postura del pincel: no existe en LeonToon".into());
     }
     if p.get("useDualBrush").and_then(|v| v.bool()).unwrap_or(false) || p.get("dualBrush").and_then(|d| d.get("useDualBrush")).and_then(|v| v.bool()).unwrap_or(false) {
-        notes.push("Doble pincel: no se importa (la segunda punta de Photoshop es una forma muestreada)".into());
+        notes.push("Doble pincel: no se importa (la segunda punta del formato es una forma muestreada)".into());
     }
     if p.get("Nose").and_then(|v| v.bool()).unwrap_or(false) {
         notes.push("Ruido: no existe en LeonToon".into());
@@ -508,7 +508,7 @@ pub fn read_abr(path: &Path) -> Res<AbrFile> {
             Ok(build_v6(s))
         }
         _ => Err(format!(
-            "Este archivo no es un ABR de Photoshop: empieza con la versión {version}.{minor}, y los ABR son versión 1, 2 o 6 en adelante. La extensión .abr la usan también otros programas para sus propios datos."
+            "Este archivo no es un ABR de pinceles válido: empieza con la versión {version}.{minor}, y los ABR son versión 1, 2 o 6 en adelante. La extensión .abr la usan también otros programas para sus propios datos."
         )),
     }
 }
@@ -534,7 +534,7 @@ pub fn read_abr_bytes(data: &[u8]) -> Res<AbrFile> {
             let s = scan_sections(&mut cur, data.len() as u64, version, minor)?;
             Ok(build_v6(s))
         }
-        _ => Err(format!("Este archivo no es un ABR de Photoshop: empieza con la versión {version}.{minor}")),
+        _ => Err(format!("Este archivo no es un ABR de pinceles válido: empieza con la versión {version}.{minor}")),
     }
 }
 
@@ -584,7 +584,7 @@ fn build_v6(s: Sections) -> AbrFile {
     }
     if s.patt_bytes > 0 {
         let size = if s.patt_bytes < 1_000_000 { "menos de 1 MB".to_string() } else { format!("{} MB", (s.patt_bytes + 500_000) / 1_000_000) };
-        warnings.push(format!("El archivo trae patrones de Photoshop ({size}): no se importan, y los pinceles con textura de patrón pierden la textura"));
+        warnings.push(format!("El archivo trae patrones ({size}): no se importan, y los pinceles con textura de patrón pierden la textura"));
     }
     if s.other.iter().any(|o| o == "phry") {
         warnings.push("La organización en carpetas del archivo no se importa".into());

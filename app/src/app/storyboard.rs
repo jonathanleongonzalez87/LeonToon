@@ -1210,7 +1210,7 @@ impl LeonApp {
             self.open_panel(i);
         }
     }
-    /// Las miniaturas de los planos en una columna vertical (como en Storyboard Pro). Se dibuja sobre ellas igual que en la
+    /// Las miniaturas de los planos en una columna vertical (como en el software profesional de storyboard). Se dibuja sobre ellas igual que en la
     /// cuadrícula; el número abre el plano o, arrastrado, lo reordena.
     pub(super) fn sb_column_editor(&mut self, ui: &mut egui::Ui) {
         let n = self.project.storyboard.len();

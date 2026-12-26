@@ -27,7 +27,7 @@ body:
     id: entorno
     attributes:
       label: Entorno necesario
-      description: Tableta (marca y modelo), versión del programa, programa externo (por ejemplo, Photoshop para .abr).
+      description: Tableta (marca y modelo), versión del programa, programa externo (por ejemplo, un editor de imágenes profesional para .abr).
   - type: textarea
     id: hallazgos
     attributes:

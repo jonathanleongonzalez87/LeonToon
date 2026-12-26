@@ -11,7 +11,7 @@ El texto de ningún Issue se tocó.
 - **Cambio propuesto**: qué haría con ese Issue (reescribir, dividir, fusionar, convertir en lista de pruebas).
 - **Preguntas abiertas**: lo que no puedo decidir yo; sin tu respuesta, el Issue no está listo para empezar.
 - Los números de «criterios» son comprobables sin leer el código.
-- Donde no conozco un dato del prototipo o del programa original, lo digo en «Preguntas abiertas» en vez de inventarlo.
+- Donde no conozco un dato del prototipo o de otros programas, lo digo en «Preguntas abiertas» en vez de inventarlo.
 
 ## Orden de trabajo sugerido
 
@@ -44,12 +44,12 @@ Cambio propuesto: Issue nuevo con la plantilla `pruebas-manuales`.
 - [ ] Pincel: pintar en una capa de mapa de bits con ratón; dureza, espaciado, flujo, redondez y ángulo cambian el trazo.
 - [ ] Dinámica de forma, transferencia, dispersión, textura, doble pincel, color y bordes húmedos: cada sección cambia el trazo.
 - [ ] Guardar un preset, cerrar y abrir el programa: el preset sigue ahí; borrarlo también lo quita de la biblioteca.
-- [ ] Importar un `.abr` de Photoshop (versión 1 y 2): los pinceles aparecen y se avisa de lo que no se conservó.
-- [ ] Exportar a `.abr` y abrirlo **en Photoshop** (nunca se probó fuera de LeonToon).
+- [ ] Importar un `.abr` (versión 1 y 2): los pinceles aparecen y se avisa de lo que no se conservó.
+- [ ] Exportar a `.abr` y abrirlo **en un editor de imágenes profesional** (nunca se probó fuera de LeonToon).
 - [ ] Con tableta: la presión cambia tamaño y opacidad (ver Issue de tableta).
 - [ ] Guardar y abrir un `.ltoon` con una capa de píxeles: se ve igual.
 
-Entorno: Photoshop para el `.abr`; tableta (marca y modelo por confirmar).
+Entorno: un editor de imágenes profesional para el `.abr`; tableta (marca y modelo por confirmar).
 
 ### N2. [Pruebas] Sistema de pinceles vectoriales, Pluma y nodos (#31, #2)
 
@@ -115,7 +115,7 @@ Entorno: tableta para presión; sin tableta se prueba todo salvo la presión.
 - **Fuera de alcance:** cinemática inversa, deformación de malla, físicas.
 - **Criterios de F1 (los demás se escriben en F0):** 1. Se crea una cadena de 3 huesos con pivotes. 2. Mover un hueso padre arrastra a los hijos. 3. Se guarda y abre en el `.ltoon`.
 - **Dependencias:** #6.
-- **Preguntas abiertas:** ¿Se parece al rigging de cutout del programa original (qué funciones concretas)? ¿Se necesita IK?
+- **Preguntas abiertas:** ¿Se parece al rigging de cutout del software profesional (qué funciones concretas)? ¿Se necesita IK?
 
 ### #5 Vista 3D: luz y profundidad de campo
 

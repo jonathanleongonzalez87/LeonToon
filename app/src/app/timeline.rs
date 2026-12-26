@@ -152,7 +152,7 @@ impl LeonApp {
     }
 
     fn xsheet_grid(&mut self, ui: &mut egui::Ui) {
-        // Zoom del Xsheet como el original: fila de 17 px a zoom 10 (de 5 a 16); fuente = fila − 5 px.
+        // Zoom del Xsheet: fila de 17 px a zoom 10 (de 5 a 16); fuente = fila − 5 px.
         let row_h = XS_ROW_BASE * self.xs_zoom / XS_ZOOM_DEFAULT;
         let cell_w = CELL_W_BASE * self.xs_zoom / XS_ZOOM_DEFAULT;
         let lane_h = self.lane_h();

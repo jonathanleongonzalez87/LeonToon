@@ -1,4 +1,4 @@
-//! Disposición de la sala Stop Motion al estilo de Dragonframe: la X-Sheet a la izquierda, el escenario (Live View o
+//! Disposición de la sala Stop Motion al estilo del software de captura usado por la industria: la X-Sheet a la izquierda, el escenario (Live View o
 //! visor) con su barra de transporte y captura al centro, la cámara y sus herramientas a la derecha, y la tira de
 //! fotos abajo. Todo a la vista, sin pestañas para lo que se usa mientras se anima.
 //!
@@ -15,14 +15,14 @@ const BAR_H: f32 = 72.0;
 
 /// Tamaños de los paneles (se arrastran los bordes; doble clic vuelve al de por defecto). 0 = el de por defecto.
 #[derive(Default)]
-pub(super) struct DragonSizes {
+pub(super) struct StudioSizes {
     left: f32,
     right: f32,
     bottom: f32,
 }
 
 /// Cuánto ocupa cada panel dentro de `area` (respetando un mínimo útil y dejando sitio al escenario).
-fn sizes(ds: &DragonSizes, area: Rect) -> (f32, f32, f32) {
+fn sizes(ds: &StudioSizes, area: Rect) -> (f32, f32, f32) {
     let pick = |v: f32, d: f32| if v <= 0.0 { d } else { v };
     let side_max = (area.width() * 0.3).max(160.0);
     (
@@ -34,7 +34,7 @@ fn sizes(ds: &DragonSizes, area: Rect) -> (f32, f32, f32) {
 
 impl LeonApp {
     /// ¿Hay una capa Stop Motion con su secuencia abierta, lista para usar la disposición completa?
-    fn sm_dragon_ready(&mut self) -> bool {
+    fn sm_studio_ready(&mut self) -> bool {
         let Some(li) = self.sm_room_layer() else { return false };
         let Some(r) = self.project.layers[li].stopmotion.clone() else { return false };
         !matches!(self.sm_state(&r), SmState::Missing(_)) && self.sm.contains_key(&r.id)
@@ -42,7 +42,7 @@ impl LeonApp {
 
     /// Dibuja toda la sala Stop Motion dentro de `area`: cuatro huecos (izquierda, escenario, derecha y franja de abajo)
     /// que muestran el editor que toque (por defecto X-Sheet, escenario, cámara y tira de fotos).
-    pub(super) fn sm_dragon(&mut self, ui: &mut egui::Ui, area: Rect) {
+    pub(super) fn sm_studio(&mut self, ui: &mut egui::Ui, area: Rect) {
         let gap = 2.0;
         if !self.playing {
             self.sm_play_range = None;
@@ -90,7 +90,7 @@ impl LeonApp {
     pub(super) fn sm_stage_editor(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_rect_before_wrap();
         let clip = ui.clip_rect();
-        if !self.sm_dragon_ready() {
+        if !self.sm_studio_ready() {
             self.viewer(ui);
             return;
         }
@@ -112,7 +112,7 @@ impl LeonApp {
     }
     /// La X-Sheet de Stop Motion como editor suelto (versión compacta). Sin secuencia, dice qué falta.
     pub(super) fn sm_xsheet_editor(&mut self, ui: &mut egui::Ui) {
-        if !self.sm_dragon_ready() {
+        if !self.sm_studio_ready() {
             ui.add_space(8.0);
             super::shell::muted(ui, "Este editor necesita una capa Stop Motion con su secuencia. Elige una capa Stop Motion o crea la secuencia en la sala Stop Motion.");
             return;

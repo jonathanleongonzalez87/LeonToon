@@ -1,10 +1,10 @@
-# Salas Storyboard y Animatic: diseño inspirado en Storyboard Pro
+# Salas Storyboard y Animatic: diseño inspirado en el software profesional de storyboard
 
-Documento de diseño. Nace de comparar la sala Storyboard de LeonToon con Storyboard Pro y de la petición de resolver los Issues **en orden de experiencia de usuario**. Aún no cambia el programa.
+Documento de diseño. Nace de comparar la sala Storyboard de LeonToon con un programa profesional de storyboard y de la petición de resolver los Issues **en orden de experiencia de usuario**. Aún no cambia el programa.
 
 ## 1. Punto de partida
 
-| En Storyboard Pro | En LeonToon hoy |
+| En un programa profesional de storyboard | En LeonToon hoy |
 |---|---|
 | Cada plano tiene **capas** (personaje, atrezo, fondo…) con transformaciones | `Panel.drawing`: un dibujo plano, sin capas |
 | Se dibuja con todas las herramientas del programa | Un editor propio con pincel y borrador básicos (`sb_detail_view`), aparte del Visor, los pinceles vectoriales y las paletas |
@@ -56,7 +56,7 @@ El orden sigue la **experiencia de usuario**: primero lo que más se nota al dib
 | Fase | Qué se hace | Depende de |
 |---|---|---|
 | **S1. Plano como composición** (#132) | Modelo y migración del formato; el plano se abre en el Visor con las herramientas, las capas y las paletas reales; la cuadrícula se mantiene y entrar en un plano es un doble clic | Composiciones (M6, hecha) |
-| **S2. Línea de tiempo del storyboard** (#133) | Editor nuevo con tira de planos (miniaturas y duración arrastrable) y pista de cámara con claves; operaciones de plano; **editor «Miniaturas» en vertical**, como el de Storyboard Pro (columna de planos junto al visor, con el mismo dibujo sobre miniaturas), para armar una disposición Visor grande + miniaturas verticales + línea de tiempo | S1 |
+| **S2. Línea de tiempo del storyboard** (#133) | Editor nuevo con tira de planos (miniaturas y duración arrastrable) y pista de cámara con claves; operaciones de plano; **editor «Miniaturas» en vertical**, como el del software profesional de storyboard (columna de planos junto al visor, con el mismo dibujo sobre miniaturas), para armar una disposición Visor grande + miniaturas verticales + línea de tiempo | S1 |
 | **S3. Datos del plano y PDF** (#134) | Numeración escena/plano editable, panel «Datos del plano», exportar el storyboard a PDF | S1 (S2 no hace falta) |
 | **A1. Sala Animatic** (#135) | Reproducción de los planos con sus duraciones, edición de bordes en la tira, transiciones elegibles (corte, fundido, otros) | S2 |
 | **A2. Audio del animatic** (#136, hecho; propiedades de audio con claves, mezcla de ejemplo y barra de progreso al exportar) | Pista de audio, onda y reproducción sincronizada; exportar el MP4 con sonido | A1 y M8a (Issue de estudio #100) |
@@ -77,7 +77,7 @@ Tomadas en la conversación:
 
 Valores por defecto asumidos, a corregir si no convienen:
 
-3. **Numeración**: como en Storyboard Pro, escena y plano (por ejemplo «Escena 2 · Plano 30»), editable; el número simple (1, 2, 3) sigue visible en la cuadrícula.
+3. **Numeración**: como en el software profesional de storyboard, escena y plano (por ejemplo «Escena 2 · Plano 30»), editable; el número simple (1, 2, 3) sigue visible en la cuadrícula.
 4. **Audio**: el audio del animatic (A2) sigue a M8a y no se adelanta; el resto de fases no depende del sonido.
 
 ## 7. Estado de las fases

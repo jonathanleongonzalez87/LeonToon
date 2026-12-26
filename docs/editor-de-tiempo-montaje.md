@@ -6,7 +6,7 @@ Las referencias a líneas son del archivo `referencia/LeonToon — Prototipo de 
 
 ## 1. Cómo funciona hoy la sala de Interpolación del prototipo
 
-La sala `interp` (y la de Composición 3D, `comp`) no usa la línea de tiempo de dibujos: usa una **línea de tiempo de capas al estilo de After Effects** (`renderAE`, líneas 1121 a 1179). Lo que tiene:
+La sala `interp` (y la de Composición 3D, `comp`) no usa la línea de tiempo de dibujos: usa una **línea de tiempo de capas al estilo del software profesional de motion graphics** (`renderMontaje`, líneas 1121 a 1179). Lo que tiene:
 
 | Elemento | Qué hace en el prototipo |
 |---|---|

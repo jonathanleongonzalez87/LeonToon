@@ -144,7 +144,7 @@ impl LeonApp {
         }
         if sm_room {
             // Sala Stop Motion: cuatro huecos (X-Sheet, escenario, cámara y tira de fotos) en todo el centro.
-            self.sm_dragon(ui, center);
+            self.sm_studio(ui, center);
         } else {
             self.draw_slot(ui, view, Slot::Main);
             // Al salir de la sala se cierra la cámara: la luz de la webcam no debe quedar encendida.

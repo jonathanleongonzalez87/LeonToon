@@ -4,7 +4,7 @@ Estado: versión **0.7.1** publicada, `main` al día. Reglas de trabajo en `CLAU
 
 Hecho en 0.5.0: pegar imágenes y selección de píxeles (mover, escalar, girar), capa sólida, reproducción y código de tiempo en las líneas de tiempo, capa Time Code, subtítulos del animatic, título del PDF.
 
-Hecho en 0.6.0: VU de audio (#159), compilación más ligera (#195), muestras y buscador en los pinceles (#198), tamaño por defecto al importar .abr (#200), punto al final del trazo con tableta (#204), aportes de MorionTutoriales (punto de anclaje, papel cebolla y 3D por capa, rotar vista), perspectiva real (#209), propiedades 3D como After Effects, cámara de uno y dos nodos y capas sólidas que se transforman (#208).
+Hecho en 0.6.0: VU de audio (#159), compilación más ligera (#195), muestras y buscador en los pinceles (#198), tamaño por defecto al importar .abr (#200), punto al final del trazo con tableta (#204), aportes de MorionTutoriales (punto de anclaje, papel cebolla y 3D por capa, rotar vista), perspectiva real (#209), propiedades 3D como en el software profesional, cámara de uno y dos nodos y capas sólidas que se transforman (#208).
 
 Hecho en 0.7.1: pistas de audio del storyboard que se mueven, recortan y dividen, una fila por audio; vista previa que sigue al cabezal con sus transiciones; zoom de las líneas de tiempo hasta ver todo, botón Ajustar y scrollbars con asas de zoom (#223).
 

@@ -37,7 +37,7 @@ mod layersel;
 mod montage;
 mod precomp;
 mod smcap;
-mod smdragon;
+mod smstudio;
 mod slots;
 mod smroom;
 mod smui;
@@ -78,8 +78,7 @@ const ACCENT2: Color32 = Color32::from_rgb(0xff, 0x8a, 0x52);
 const ACCENT_INK: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const SEL_BG: Color32 = Color32::from_rgb(0x44, 0x2b, 0x1f);
 const CELL_SEL: Color32 = Color32::from_rgb(0x5a, 0x33, 0x20);
-const KEY_GOLD: Color32 = Color32::from_rgb(0xff, 0xcc, 0x44);/// Colores del papel cebolla del prototipo v0.3: anterior en ámbar, siguiente en azul
-///.
+const KEY_GOLD: Color32 = Color32::from_rgb(0xff, 0xcc, 0x44);/// Colores del papel cebolla del prototipo v0.3: anterior en ámbar, siguiente en azul.
 const ONION_BEFORE: Color32 = Color32::from_rgb(0xfd, 0x67, 0x24);
 const ONION_AFTER: Color32 = Color32::from_rgb(0x5f, 0x8f, 0xb4);
 /// Opacidad del papel cebolla: del más cercano al más lejano.
@@ -89,16 +88,16 @@ const ONION_MIN_OPACITY: f32 = 0.2;
 const ONION_LIMIT: u32 = 10;
 /// Alcance máximo de los deslizadores del papel cebolla en el prototipo v0.3 (0 a 12).
 const ONION_UI_MAX: u32 = 12;
-/// Peso por distancia del original: empieza en 1.0 y baja 1/10 por dibujo.
+/// Peso por distancia: empieza en 1.0 y baja 1/10 por dibujo.
 fn onion_slot_weight(d: u32) -> f32 {
     (1.0 - (d.max(1) - 1) as f32 / ONION_LIMIT as f32).max(0.0)
 }
 /// Opacidad del dibujo a distancia d: entre la mínima y la máxima según su peso.
-fn onion_original_opacity(d: u32) -> f32 {
+fn onion_gradual_opacity(d: u32) -> f32 {
     ONION_MIN_OPACITY + (ONION_MAX_OPACITY - ONION_MIN_OPACITY) * onion_slot_weight(d)
 }
 
-/// Niveles de zoom del visor del original.
+/// Niveles de zoom del visor, en %.
 const ZOOM_LADDER: [f32; 50] = [
     1.0, 1.25, 1.6, 2.0, 2.5, 3.3, 4.0, 5.0, 6.3, 8.0, 10.0, 12.5, 16.0, 20.0, 25.0, 32.0, 40.0, 50.0, 63.0, 80.0, 100.0,
     125.0, 160.0, 200.0, 250.0, 320.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3200.0,
@@ -117,7 +116,7 @@ fn zoom_ladder_step(zoom: f32, dir: i32) -> f32 {
 }
 /// Xsheet: alto de fila 17 px a zoom 10, zoom de 5 a 16.
 const XS_ROW_BASE: f32 = 17.0;
-/// Una muesca de la rueda en puntos de egui; el original da un paso cada 2×referencia externa = 100 unidades Qt (una muesca = 120).
+/// Una muesca de la rueda en puntos de egui.
 const WHEEL_NOTCH: f32 = 40.0;
 const XS_ZOOM_DEFAULT: f32 = 10.0;
 const XS_ZOOM_MIN: f32 = 3.0;
@@ -334,7 +333,7 @@ pub struct LeonApp {
     /// Pinceles eliminados o renombrados que hay que quitar de la biblioteca del usuario, y su ventana.
     brush_lib_removed: Vec<crate::presets::PresetKey>,
     lib_window: Option<crate::presets::Library>,
-    /// Ventanas de importar y exportar pinceles de Photoshop (.abr) y su informe.
+    /// Ventanas de importar y exportar pinceles .abr y su informe.
     abr_import: Option<abrui::ImportUi>,
     abr_export: Option<abrui::ExportUi>,
     abr_report: Option<abrui::ReportUi>,
@@ -1182,12 +1181,12 @@ impl LeonApp {
     }
 
     /// Opacidad del papel cebolla a distancia d (1..n): la del más cercano es la elegida en el
-    /// panel (prototipo v0.3, 40 % por defecto); la caída sigue los pesos del original.
+    /// panel (prototipo v0.3, 40 % por defecto); la caída sigue los pesos por distancia.
     fn onion_weight(&self, d: u32, _n: u32) -> f32 {
         let rel = match self.onion_falloff {
             1 => 0.55f32.powi(d as i32 - 1),
             2 => 1.0,
-            _ => onion_original_opacity(d) / ONION_MAX_OPACITY,
+            _ => onion_gradual_opacity(d) / ONION_MAX_OPACITY,
         };
         (self.onion_opacity * rel).clamp(0.0, 1.0)
     }
@@ -1499,8 +1498,8 @@ mod tests {
 
     #[test]
     fn onion_opacity_follows_original_weights() {
-        assert!((onion_original_opacity(1) - 0.8).abs() < 1e-5);
-        assert!((onion_original_opacity(2) - 0.74).abs() < 1e-5);
-        assert!((onion_original_opacity(10) - 0.26).abs() < 1e-5);
+        assert!((onion_gradual_opacity(1) - 0.8).abs() < 1e-5);
+        assert!((onion_gradual_opacity(2) - 0.74).abs() < 1e-5);
+        assert!((onion_gradual_opacity(10) - 0.26).abs() < 1e-5);
     }
 }

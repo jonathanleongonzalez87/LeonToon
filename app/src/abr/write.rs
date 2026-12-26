@@ -1,4 +1,4 @@
-//! Escritura de ABR **versión 2** (el formato clásico de Photoshop).
+//! Escritura de ABR **versión 2** (el formato clásico).
 //!
 //! La versión 2 solo guarda: pinceles redondos calculados (diámetro, dureza, espaciado, redondez, ángulo) y
 //! formas de imagen (con nombre y espaciado). **No** guarda dinámicas, dispersión, textura, doble pincel, color,
@@ -32,7 +32,7 @@ fn lost(p: &BrushPreset, sampled: bool) -> Vec<String> {
     let (s, q) = (&p.setup, &p.setup.params);
     let mut n: Vec<String> = Vec::new();
     if !sampled {
-        n.push("el nombre (los pinceles redondos de ABR v2 no tienen nombre; Photoshop los llama por su tamaño)".into());
+        n.push("el nombre (los pinceles redondos de ABR v2 no tienen nombre; otros programas los llaman por su tamaño)".into());
     } else {
         n.push("el tamaño (las formas de imagen se usan con el tamaño de la propia imagen)".into());
         if q.hardness < 0.999 {
@@ -151,7 +151,7 @@ pub fn export_v2(brushes: &[(BrushPreset, Option<Gray>)]) -> Result<(Vec<u8>, Ex
         rep.written += 1;
         rep.per_brush.push((p.name.clone(), notes));
     }
-    rep.general.push("Se escribió ABR versión 2. Solo se probó releyéndolo con el propio lector de LeonToon; no se ha abierto en Photoshop.".into());
+    rep.general.push("Se escribió ABR versión 2. Solo se probó releyéndolo con el propio lector de LeonToon; no se ha abierto en otros programas.".into());
     if rep.per_brush.iter().any(|(_, n)| !n.is_empty()) {
         rep.general.push("Los pinceles con dinámicas, efectos, flujo u opacidad pierden esas propiedades: ABR v2 no las guarda. Mira el detalle por pincel.".into());
     }

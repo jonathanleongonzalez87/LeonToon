@@ -1,19 +1,19 @@
-//! Pruebas de ABR. Las que usan el archivo real de Photoshop se saltan si no está instalado en el equipo.
+//! Pruebas de ABR. Las que usan un archivo real se saltan si no está definida `LEONTOON_ABR_REAL`.
 
 use super::reader::*;
 use super::*;
 use crate::brush::TexKind;
 use crate::presets::BrushPreset;
 
-/// ABR real de Photoshop v6.2 que trae Substance 3D Painter. No se copia ni se guarda en el repositorio.
+/// ABR real v6.2 de un programa comercial; su ruta va en `LEONTOON_ABR_REAL`. No se copia ni se guarda en el repositorio.
 fn real_file() -> Option<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(r"C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\starter_assets\presets\brushes\Kyle Brush Presets.abr");
+    let p = std::path::PathBuf::from(std::env::var_os("LEONTOON_ABR_REAL")?);
     p.is_file().then_some(p)
 }
 
-/// Archivo con extensión .abr del mismo programa que NO es un ABR (son metadatos suyos).
+/// Archivo con extensión .abr que NO es un ABR (son metadatos de otro programa); su ruta va en `LEONTOON_ABR_FALSO`.
 fn fake_file() -> Option<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(r"C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\starter_assets\presets\brushes\.alg_meta\Kyle Brush Presets.abr");
+    let p = std::path::PathBuf::from(std::env::var_os("LEONTOON_ABR_FALSO")?);
     p.is_file().then_some(p)
 }
 
@@ -41,7 +41,7 @@ fn uni(v: &mut Vec<u8>, s: &str) {
     }
 }
 
-/// Constructor de descriptores de Photoshop.
+/// Constructor de descriptores del formato.
 #[derive(Default)]
 struct D {
     buf: Vec<u8>,
@@ -101,7 +101,7 @@ impl D {
     }
 }
 
-/// Lista de pinceles dentro de la raíz `null`, como la guarda Photoshop.
+/// Lista de pinceles dentro de la raíz `null`, como la guarda el formato.
 fn desc_section(presets: Vec<D>) -> Vec<u8> {
     let mut v = Vec::new();
     be32(&mut v, 16); // versión del descriptor
@@ -215,7 +215,7 @@ fn packbits_roundtrips_and_unpacking_never_panics() {
     }
 }
 
-// ---------------- Versión 6 (Photoshop CS y posteriores) ----------------
+// ---------------- Versión 6 (versiones modernas del formato) ----------------
 
 #[test]
 fn v6_file_maps_shape_dynamics_scatter_transfer_and_color() {
@@ -272,7 +272,7 @@ fn v6_file_maps_shape_dynamics_scatter_transfer_and_color() {
     assert!((p.hue_jitter - 0.12).abs() < 1e-6 && (p.sat_jitter - 0.08).abs() < 1e-6 && (p.bri_jitter - 0.06).abs() < 1e-6 && (p.fg_bg_jitter - 0.3).abs() < 1e-6);
     assert_eq!(p.wet_edges, 1.0);
     assert!((p.flow - 0.58).abs() < 1e-6 && (s.opacity - 0.8).abs() < 1e-6 && s.smoothing == 0.0);
-    // Lo único que no cabe es el máximo de la lista: wet edges avisa que Photoshop no guarda la cantidad.
+    // Lo único que no cabe es el máximo de la lista: wet edges avisa que el formato no guarda la cantidad.
     assert!(b.notes.iter().any(|n| n.contains("Bordes húmedos")), "{:?}", b.notes);
     assert!(b.notes.iter().any(|n| n.contains("Ángulo") && n.contains("control por lápiz")) == false, "ángulo sin control no debe avisar");
 }
@@ -346,7 +346,7 @@ fn v6_samp_versions_compression_and_damage() {
 #[test]
 fn damaged_and_foreign_files_give_clear_errors_and_never_panic() {
     // Un texto cualquiera con extensión .abr.
-    let e = read_abr_bytes(b"Esto no es un archivo ABR de Photoshop, es texto.").unwrap_err();
+    let e = read_abr_bytes(b"Esto no es un archivo ABR de pinceles, es texto.").unwrap_err();
     assert!(e.contains("no es un ABR"), "{e}");
     assert!(read_abr_bytes(&[]).is_err());
     assert!(read_abr_bytes(&[0, 6]).is_err());
@@ -443,7 +443,7 @@ fn export_v2_reports_every_property_it_cannot_store() {
     }
     // Un pincel redondo simple solo pierde el nombre.
     assert_eq!(rep.per_brush[1].1.len(), 1);
-    assert!(rep.general.iter().any(|g| g.contains("no se ha abierto en Photoshop")));
+    assert!(rep.general.iter().any(|g| g.contains("no se ha abierto en otros programas")));
     // Una forma de imagen cuenta que pierde el tamaño, y una forma que falta se avisa.
     let tipped = BrushSetup { params: BrushParams { use_tip_image: true, hardness: 0.3, ..Default::default() }, ..Default::default() };
     let (_, rep) = export_v2(&[(preset("Sello", tipped.clone()), Some(gradient(4, 4))), (preset("Sin forma", tipped), None)]).unwrap();
@@ -500,9 +500,9 @@ fn classic_v1_brushes_without_name_are_read() {
 // ---------------- Archivos reales ----------------
 
 #[test]
-fn real_photoshop_file_is_read_with_its_tips_and_parameters() {
+fn real_abr_file_is_read_with_its_tips_and_parameters() {
     let Some(p) = real_file() else {
-        eprintln!("(saltada: no está el ABR real de Photoshop en este equipo)");
+        eprintln!("(saltada: no está definida LEONTOON_ABR_REAL en este equipo)");
         return;
     };
     let t0 = std::time::Instant::now();
@@ -571,6 +571,6 @@ fn a_dab_from_a_real_tip_keeps_its_proportions() {
 fn foreign_abr_extension_file_is_rejected_clearly() {
     let Some(p) = fake_file() else { return };
     let e = read_abr(&p).unwrap_err();
-    assert!(e.contains("no es un ABR de Photoshop"), "{e}");
+    assert!(e.contains("no es un ABR de pinceles válido"), "{e}");
     assert!(e.contains("otros programas"));
 }

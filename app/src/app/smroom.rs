@@ -31,8 +31,8 @@ pub(super) struct SmUi {
     last_cur: Option<usize>,
     /// Captura con cámara (Issue #62).
     pub(super) cap: super::smcap::CapState,
-    /// Tamaños de los paneles de la disposición tipo Dragonframe (0 = el de por defecto).
-    pub(super) dw: super::smdragon::DragonSizes,
+    /// Tamaños de los paneles de la disposición de estudio (0 = el de por defecto).
+    pub(super) dw: super::smstudio::StudioSizes,
 }
 
 impl SmUi {

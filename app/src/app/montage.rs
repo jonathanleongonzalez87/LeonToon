@@ -231,7 +231,7 @@ pub(super) fn reveal_after(cur: &Option<Reveal>, p: Prop, add: bool) -> Option<R
     }
 }
 
-/// «R» en una capa 3D o la cámara abre las cuatro rotaciones juntas (como After Effects); con Mayús suma o quita ese grupo.
+/// «R» en una capa 3D o la cámara abre las cuatro rotaciones juntas (como en el software profesional de motion graphics); con Mayús suma o quita ese grupo.
 pub(super) fn reveal_rotations_after(cur: &Option<Reveal>, add: bool) -> Option<Reveal> {
     const GROUP: [Prop; 4] = [Prop::Orient, Prop::RotX, Prop::RotY, Prop::Rotation];
     match cur {
@@ -288,7 +288,7 @@ impl LeonApp {
         build_rows_ex(&shy, &hidden, &is3d, &camera, &two_node, &animated, &audio, &audio_animated, self.cl, self.hide_shy, &self.mt.open, &self.mt.reveal)
     }
 
-    /// Ctrl + Mayús + D (como en After Effects): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté,
+    /// Ctrl + Mayús + D (como en el software profesional de motion graphics): corta las capas elegidas (o la actual) en el cabezal, esté el puntero donde esté,
     /// mientras la sala tenga la línea de tiempo de montaje y no se esté escribiendo en un campo. No activa la cuchilla.
     pub(super) fn mt_split_key(&mut self, ctx: &egui::Context) -> bool {
         if self.slot_editor(Slot::Time) != Editor::Montage || self.room_kind().slots().iter().all(|s| *s != Slot::Time) || ctx.wants_keyboard_input() {

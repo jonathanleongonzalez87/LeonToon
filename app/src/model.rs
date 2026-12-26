@@ -1445,8 +1445,7 @@ fn sw(name: &str, c: [u8; 3]) -> Swatch {
     Swatch { name: name.into(), color: [c[0], c[1], c[2], 255] }
 }
 
-/// Paletas de escena por defecto: Boceto, Limpieza y Color (como en la captura del original,
-/// referencia externa: «Rough», «CleanUp», «Color»; los primeros colores de «Color» se midieron allí).
+/// Paletas de escena por defecto: Boceto, Limpieza y Color.
 pub fn default_palettes() -> Vec<NamedPalette> {
     vec![
         NamedPalette {

@@ -219,7 +219,7 @@ impl LeonApp {
             }
             ui.end_row();
             ui.label("Caída");
-            let names = ["Como el original", "Rápida", "Ninguna"];
+            let names = ["Gradual", "Rápida", "Ninguna"];
             egui::ComboBox::from_id_salt("falloff_hud").selected_text(names[self.onion_falloff as usize]).show_ui(ui, |ui| {
                 for (i, n) in names.iter().enumerate() {
                     ui.selectable_value(&mut self.onion_falloff, i as u8, *n);

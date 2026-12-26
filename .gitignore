@@ -13,7 +13,7 @@ pinned/
 checks/
 *.bak
 
-# Capturas con pinceles comerciales de Adobe (no se suben)
+# Capturas con pinceles comerciales de terceros (no se suben)
 app/shots/abr_*.png
 
 # Capturas de prueba (las del README viven en docs/img) y registros de la herramienta
@@ -23,3 +23,8 @@ questions.json
 # Herramientas de prueba aisladas (tools/): su compilacion y sus resultados
 tools/*/target/
 tools/*/salida/
+
+# Material interno de investigacion y capturas de otros programas (no se suben)
+investigation.cany/
+/reference/
+/capture/

@@ -3,7 +3,7 @@
 //! Separado de la interfaz y de la representación de los píxeles: recibe una lista de puntos
 //! (con la presión del lápiz), coloca "marcas" a lo largo del trazo según el espaciado y las
 //! acumula en un búfer del trazo. Al terminar, el búfer se compone sobre la capa con la opacidad del
-//! trazo. Como en Photoshop, el **flujo** se acumula marca a marca y la **opacidad** es un tope.
+//! trazo. Como en el software de ilustración profesional, el **flujo** se acumula marca a marca y la **opacidad** es un tope.
 //!
 //! - Fase 1: forma de la punta (dureza, espaciado, flujo, redondez, ángulo).
 //! - Fase 2: dinámica de forma y transferencia (variación y control por presión o inclinación).

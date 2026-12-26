@@ -358,7 +358,7 @@ input[type=checkbox]{accent-color:var(--accent)}
 .hit:hover small{color:var(--accent-ink)}
 .hit small{margin-left:auto;color:var(--ink-3);font-size:var(--fs-xs)}
 .hit svg.i{width:14px;height:14px}
-/* After Effects-style timeline */
+/* Pro motion-graphics-style timeline */
 .ae{display:grid;grid-template-columns:auto 1fr;min-width:max-content;font-size:var(--fs-s)}
 .ae-l{position:sticky;left:0;z-index:2;background:var(--ui-2);border-right:1px solid var(--line)}
 .ae-row{display:grid;align-items:center;height:24px;border-bottom:1px solid var(--line-soft);white-space:nowrap}
@@ -1068,8 +1068,8 @@ var CW=24;
 function cellInfo(L,f){ var id=L.cells[f]; if(!id) return null; var prev=f>0?L.cells[f-1]:null; return {id:id,start:prev!==id,n:drawings[id].n}; }
 function renderTL(){
   var w=$('#tlwrap'), html='';
-  renderAETools();
-  if ((S.room==='interp'||S.room==='comp') && S.tl==='h'){ renderAE(w); $('#fcount').textContent=(S.frame+1)+' / '+N; return; }
+  renderMontajeTools();
+  if ((S.room==='interp'||S.room==='comp') && S.tl==='h'){ renderMontaje(w); $('#fcount').textContent=(S.frame+1)+' / '+N; return; }
   if (S.tl==='h'){
     var interp=S.room==='interp'||S.room==='comp';
     var rows=[]; layers.forEach(function(L,i){ rows.push({L:L,i:i}); if(interp && i===2){ ['Posición','Rotación','Escala','Opacidad'].forEach(function(p,j){ rows.push({prop:p,j:j}); }); } });
@@ -1118,11 +1118,11 @@ $('#tlH').addEventListener('click',function(){ setTL('h'); });
 $('#tlV').addEventListener('click',function(){ setTL('v'); });
 function setTL(m){ S.tl=m; $('#tlH').classList.toggle('on',m==='h'); $('#tlV').classList.toggle('on',m==='v'); $('#center').classList.toggle('vsheet',m==='v'); renderTL(); resize(); }
 
-/* ---- After Effects-style layer timeline ---- */
+/* ---- Pro motion-graphics-style layer timeline ---- */
 S.aeCols='both';
 var MODES=['Normal','Multiplicar','Pantalla','Superponer','Oscurecer','Aclarar','Diferencia','Añadir'];
 var TRKS=['Ninguno','Mate alfa','Mate alfa invertido','Mate luma','Mate luma invertido'];
-function renderAETools(){ var el=$('#aeTools'); if(!el) return; if(!(S.room==='interp'||S.room==='comp')||S.tl!=='h'){ el.innerHTML=''; return; }
+function renderMontajeTools(){ var el=$('#aeTools'); if(!el) return; if(!(S.room==='interp'||S.room==='comp')||S.tl!=='h'){ el.innerHTML=''; return; }
   el.innerHTML='<button type="button" data-aet="shy" class="'+(S.masterShy?'on':'')+'" title="Ocultar capas tímidas">'+ic('shy')+'Tímidas</button><button type="button" data-aet="mb" class="'+(S.masterMB?'on':'')+'" title="Activar el desenfoque de movimiento de las capas marcadas">'+ic('mblur')+'Desenfoque</button><button type="button" data-aet="cols" title="Alternar columnas (F4)">'+(S.aeCols==='both'?'Interruptores y modos':S.aeCols==='sw'?'Interruptores':'Modos')+'</button>';
   $$('[data-aet]',el).forEach(function(b){ b.onclick=function(){ var k=b.dataset.aet; if(k==='shy') S.masterShy=!S.masterShy; if(k==='mb') S.masterMB=!S.masterMB; if(k==='cols') S.aeCols={both:'sw',sw:'md',md:'both'}[S.aeCols]; renderTL(); draw(); }; }); }
 function aeCols(){ var c='18px 18px 18px 18px 18px 22px 150px'; if(S.aeCols!=='md') c+=' 18px 18px 18px 18px 18px 18px'; if(S.aeCols!=='sw') c+=' 92px 92px'; return c+' 120px'; }
@@ -1130,7 +1130,7 @@ function fmtV(k,v){ if(k==='p') return Math.round(v[0]+PW/2)+', '+Math.round(v[1
 function propsFor(L,li){ var list=['a','p','s','r','o'];
   if (S.reveal){ if(S.reveal.k==='u') return list.filter(function(k){ return L.keys[k]&&L.keys[k].length; }); if(li!==S.layer) return []; return S.reveal.ks.filter(function(k){ return k!=='m'; }); }
   return L.open?list:[]; }
-function renderAE(w){
+function renderMontaje(w){
   var cols=aeCols(), lh='', rh='', vis=[];
   layers.forEach(function(L,i){ if(S.masterShy&&L.shy) return; vis.push(i); });
   lh+='<div class="ae-row hd" style="grid-template-columns:'+cols+'"><span class="ae-c" title="Video">'+ic('eye')+'</span><span class="ae-c" title="Audio">'+ic('audio')+'</span><span class="ae-c" title="Solo">'+ic('solo')+'</span><span class="ae-c" title="Bloquear">'+ic('lock')+'</span><span class="ae-c" title="Etiqueta"><i class="ae-lbl" style="background:var(--ink-3)"></i></span><span class="ae-c">#</span><span style="padding-left:8px">Nombre de la capa</span>';
@@ -1316,7 +1316,7 @@ function drawObjBox(v){ var L=layers[S.layer]; if(!L||L.type==='cam'||L.type==='
   ctx.strokeStyle='#fd6724'; ctx.lineWidth=1.2; ctx.strokeRect(v.ox+b[0]*v.sc,v.oy+b[1]*v.sc,(b[2]-b[0])*v.sc,(b[3]-b[1])*v.sc);
   ctx.fillStyle='#fd6724'; [[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]].forEach(function(q){ ctx.fillRect(v.ox+q[0]*v.sc-3,v.oy+q[1]*v.sc-3,6,6); });
   var M=mapper(L,S.frame), a=valAt(L,'a',S.frame), q=M(a[0],a[1]); ctx.strokeStyle='#fff'; ctx.beginPath(); ctx.arc(v.ox+q[0]*v.sc,v.oy+q[1]*v.sc,5,0,7); ctx.moveTo(v.ox+q[0]*v.sc-9,v.oy+q[1]*v.sc); ctx.lineTo(v.ox+q[0]*v.sc+9,v.oy+q[1]*v.sc); ctx.moveTo(v.ox+q[0]*v.sc,v.oy+q[1]*v.sc-9); ctx.lineTo(v.ox+q[0]*v.sc,v.oy+q[1]*v.sc+9); ctx.stroke(); }
-/* ---- 3D composition view (After Effects style) ---- */
+/* ---- 3D composition view (pro motion-graphics style) ---- */
 var D3=2400;
 function camL(){ for(var i=0;i<layers.length;i++) if(layers[i].type==='cam'&&layers[i].vis) return layers[i]; return null; }
 function camState(){ var C=camL(); if(!C) return {x:0,y:0,z:-2400,zoom:2400,dof:false,focus:2400,ap:25}; var p=valAt(C,'p',S.frame); return {x:p[0],y:p[1],z:p[2],zoom:C.cam.zoom,dof:C.cam.dof,focus:C.cam.focus,ap:C.cam.ap,L:C}; }
@@ -1729,7 +1729,7 @@ document.addEventListener('keydown',function(e){
   if (e.key==='ArrowLeft'){ e.preventDefault(); setFrame(e.shiftKey?S.inF:S.frame-1); return; }
   if (e.key==='ArrowRight'){ e.preventDefault(); setFrame(e.shiftKey?S.outF:S.frame+1); return; }
   if (e.key==='Escape'){ closeAll(); return; }
-  // timeline context in the tweening rooms: After Effects property shortcuts
+  // timeline context in the tweening rooms: industry-standard property shortcuts
   if (S.hover==='tl' && (S.room==='interp'||S.room==='comp')){
     var PK={a:'a',p:'p',s:'s',r:'r',t:'o',m:'m',u:'u'};
     if (PK[k]){ e.preventDefault(); revealProp(PK[k],e.shiftKey); return; }

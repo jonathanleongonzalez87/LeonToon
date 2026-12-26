@@ -12,7 +12,7 @@ body:
     id: contexto
     attributes:
       label: Contexto y problema
-      description: ¿Qué falta o qué molesta hoy? Si hay una referencia (prototipo HTML, MECHANICS.md, programa original), enlázala o nómbrala.
+      description: ¿Qué falta o qué molesta hoy? Si hay una referencia (prototipo HTML, MECHANICS.md, otro programa del sector), enlázala o nómbrala.
     validations:
       required: true
   - type: textarea

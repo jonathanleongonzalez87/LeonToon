@@ -18,7 +18,7 @@ Todas las imágenes salen del **proyecto de muestra** que trae el programa: una 
 - **Lápiz vectorial** (L) con grosor por presión, perfiles de grosor (afilado o dibujado con puntos), extremos y uniones, y una biblioteca de 22 pinceles con vista previa, favoritos, buscador y paquetes `.ltvb` para importar y exportar.
 - **Pluma Bézier** (P) con nodos y tiradores; los trazos libres se pueden convertir en curvas.
 - **Edición no destructiva**: se eligen uno o varios trazos para cambiar grosor, color, opacidad, perfil o pincel sin volver a dibujarlos, y se puede restaurar el aspecto original.
-- **Capas de mapa de bits** con un motor de pinceles de píxeles (dureza, espaciado, dinámica de forma y de transferencia, dispersión, textura, doble pincel, bordes húmedos, puntas de imagen) e importación y exportación de pinceles `.abr` de Photoshop. El panel del Pincel muestra arriba una **vista previa del trazo** (que se queda a la vista al desplazar), una **muestra de cada pincel en la lista** y un **buscador**; los `.abr` importados traen un tamaño razonable (tope de 40 px).
+- **Capas de mapa de bits** con un motor de pinceles de píxeles (dureza, espaciado, dinámica de forma y de transferencia, dispersión, textura, doble pincel, bordes húmedos, puntas de imagen) e importación y exportación de pinceles `.abr`, el formato habitual en el software de ilustración profesional. El panel del Pincel muestra arriba una **vista previa del trazo** (que se queda a la vista al desplazar), una **muestra de cada pincel en la lista** y un **buscador**; los `.abr` importados traen un tamaño razonable (tope de 40 px).
 - **Tableta gráfica**: la presión se respeta hasta el último punto del trazo (sin el punto suelto al levantar el lápiz).
 - **Pegar imágenes**: con una imagen en el portapapeles (una captura, por ejemplo), Ctrl+V la pega centrada en la capa de mapa de bits; si la capa actual es de otra clase, crea una capa de mapa de bits nueva.
 - **Selección de píxeles** en capas de mapa de bits: se elige una zona arrastrando (o todo el lienzo con Ctrl+A) y se puede **mover, escalar y girar**, copiar al portapapeles (Ctrl+C) o borrar (Supr).
@@ -57,7 +57,7 @@ El selector de cada hueco agrupa los editores por familia, con su icono:
 
 La **línea de tiempo de montaje** es un editor propio para motion graphics: una fila por capa con barra de duración,
 interruptores (visible, solo, bloqueo, tímida), etiqueta de color y, al desplegar la capa, una pista por propiedad
-(punto de anclaje, posición, escala, rotación y opacidad; en las capas 3D, con x·y·z y rotaciones X, Y y Z como en After Effects) con sus propias claves.
+(punto de anclaje, posición, escala, rotación y opacidad; en las capas 3D, con x·y·z y rotaciones X, Y y Z como en el software profesional de motion graphics) con sus propias claves.
 
 ![Línea de tiempo de montaje con las pistas de transformación](docs/img/11-linea-de-tiempo-de-montaje-v2.png)
 
@@ -76,7 +76,7 @@ ser 2D o 3D, con profundidad animable, y se coloca en fondo, medio o primer plan
 
 ![Panel de propiedades: claves, capa, espacio 2D/3D, etiqueta y barra](docs/img/14-propiedades-y-espacio-2d-3d-v2.png)
 
-**Capas 3D y cámara.** Las capas 3D tienen **perspectiva real**: alejarlas de la cámara las achica y acercarlas las agranda, en el visor, en la vista de cámara y en la exportación. Sus propiedades se muestran como en After Effects: Punto de anclaje, Posición, Escala y Orientación con x·y·z en una sola fila, y Rotación X, Y y Z en filas separadas; las rotaciones X e Y **inclinan la capa en perspectiva**. La capa **Cámara** (Mayús+A) es de **un nodo** (Orientación y rotaciones) o de **dos nodos** (mira a un Punto de interés animable), a elegir en su fila del montaje o en el panel de la capa; su posición, su giro y su punto de interés se aplican a lo que ve. Las capas 2D siguen fijas a la cámara, como una interfaz pegada a ella.
+**Capas 3D y cámara.** Las capas 3D tienen **perspectiva real**: alejarlas de la cámara las achica y acercarlas las agranda, en el visor, en la vista de cámara y en la exportación. Sus propiedades se muestran como en el software de composición usado por la industria: Punto de anclaje, Posición, Escala y Orientación con x·y·z en una sola fila, y Rotación X, Y y Z en filas separadas; las rotaciones X e Y **inclinan la capa en perspectiva**. La capa **Cámara** (Mayús+A) es de **un nodo** (Orientación y rotaciones) o de **dos nodos** (mira a un Punto de interés animable), a elegir en su fila del montaje o en el panel de la capa; su posición, su giro y su punto de interés se aplican a lo que ve. Las capas 2D siguen fijas a la cámara, como una interfaz pegada a ella.
 
 ![Cámara 3D, su tipo y sus propiedades en el montaje](docs/img/22-camara-3d-y-propiedades.png)
 
@@ -163,7 +163,7 @@ Para las pruebas: `cargo test --manifest-path app/Cargo.toml`. El icono del `.ex
 LeonToon está en construcción. Entre lo que todavía falta o no se ha probado a fondo:
 
 - La inclinación del lápiz de la **tableta gráfica** no está disponible.
-- Los `.abr` exportados no se han abierto todavía en Photoshop.
+- Los `.abr` exportados no se han abierto todavía en otro programa de ilustración.
 - La captura con **cámara real** en Stop Motion depende del dispositivo; las imágenes de este README usan una secuencia de fotos de referencia (`referencia/Sec_Ref_Stop_Motion`) en lugar de la cámara.
 - Pendientes: importar **video** al montaje, herramienta Texto en el visor (las capas de Texto se editan en el panel N), rigging, luz y profundidad de campo en 3D. Las capas hijas y las colecciones aún no heredan la inclinación 3D, y el papel cebolla no se ve en capas inclinadas.
 

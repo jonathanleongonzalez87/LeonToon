@@ -1,4 +1,4 @@
-//! Lectura de bajo nivel de archivos ABR: bytes en orden big-endian, PackBits y descriptores de Photoshop.
+//! Lectura de bajo nivel de archivos ABR: bytes en orden big-endian, PackBits y descriptores del formato.
 //! Nada aquí hace `panic!`: un archivo dañado o recortado da un `Err` con un mensaje claro.
 
 /// Lector de bytes con comprobación de límites.
@@ -64,7 +64,7 @@ impl<'a> R<'a> {
     }
 }
 
-/// Descomprime PackBits (RLE de Photoshop) hasta tener `want` bytes. Si los datos acaban antes, rellena con ceros.
+/// Descomprime PackBits (RLE) hasta tener `want` bytes. Si los datos acaban antes, rellena con ceros.
 pub fn unpackbits(data: &[u8], want: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(want);
     let mut i = 0;
@@ -123,7 +123,7 @@ pub fn packbits(row: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Valor de un descriptor de Photoshop.
+/// Valor de un descriptor del formato.
 #[derive(Clone, Debug, PartialEq)]
 pub enum V {
     Obj(String, Vec<(String, V)>),

@@ -534,11 +534,11 @@ fn preview_paints_something_inside_the_image_and_shows_pressure() {
     assert!(col_height(120) > ends, "centro {} vs extremos {}", col_height(120), ends);
 }
 
-// ---------------- Pinceles de Photoshop: lo que el ABR real pidió al motor ----------------
+// ---------------- Pinceles ABR: lo que el ABR real pidió al motor ----------------
 
 #[test]
 fn control_minimums_for_opacity_and_flow() {
-    // Con control por presión y mínimo del 50 %, presión 0 deja la mitad: no se apaga del todo, como en Photoshop.
+    // Con control por presión y mínimo del 50 %, presión 0 deja la mitad: no se apaga del todo, como en el software de ilustración profesional.
     let single = |params: BrushParams, pressure: f32| {
         let mut ls = LiveStroke::new(80, 80, spec(30.0, BrushParams { spacing: 100.0, ..params }));
         ls.push_with([40.0, 40.0], Pen { pressure, tilt: 1.0 });

@@ -30,7 +30,7 @@ impl LeonApp {
         }
 
         // Zoom con la rueda, alrededor del cursor
-        // Como el original: un paso de la escalera de zoom por cada muesca de la rueda,
+        // Un paso de la escalera de zoom por cada muesca de la rueda,
         // alrededor del cursor.
         if self.tool == Tool::Camera && !self.modal_on() {
             // Con la herramienta Cámara la rueda acerca o aleja la cámara, no la vista.

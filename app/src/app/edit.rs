@@ -461,7 +461,7 @@ impl LeonApp {
         }
     }
 
-    /// Un paso de la escalera de zoom del original, centrado en la vista.
+    /// Un paso de la escalera de zoom, centrado en la vista.
     pub(super) fn zoom_step(&mut self, dir: i32) {
         let f = zoom_ladder_step(self.zoom, dir) / self.zoom;
         self.zoom_by(f);

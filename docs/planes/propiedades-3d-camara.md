@@ -1,9 +1,9 @@
-# propiedades-3d-camara — Propiedades 3D como After Effects y cámara de uno y dos nodos
+# propiedades-3d-camara — Propiedades 3D como en el software profesional y cámara de uno y dos nodos
 
 Base: rama `feat/camara-posicion-giro` (Refs #208: posición X/Y y giro de la cámara en `effective_at` y `view3d`) sobre `main` con #210 (perspectiva por profundidad). Este plan **requiere que #208 esté mergeado** antes de la Fase 3 (la Fase 1 y 2 solo necesitan la rama). Aquí no hay `CLAUDE.md` de proyecto, `docs/ROADMAP.md` ni `docs/aprendizajes.md`, y no existe plan anterior de la misma línea (no hay deuda previa que heredar; se revisó `docs/pendientes.md`, no menciona cámara ni 3D). No toca infraestructura (todo es local, sin hosting ni claves).
 
 ## Objetivo
-Una persona que anima en 3D ve en la línea de tiempo de montaje las propiedades de una capa 3D y de la cámara como en After Effects (anclaje, posición, escala, orientación, rotación X/Y/Z, opacidad; en la cámara, además, punto de interés), las anima con claves, y lo que fija se **ve** inclinado en perspectiva en el visor, la vista de cámara y la exportación. Las capas 2D no cambian en nada.
+Una persona que anima en 3D ve en la línea de tiempo de montaje las propiedades de una capa 3D y de la cámara como en el software profesional de motion graphics (anclaje, posición, escala, orientación, rotación X/Y/Z, opacidad; en la cámara, además, punto de interés), las anima con claves, y lo que fija se **ve** inclinado en perspectiva en el visor, la vista de cámara y la exportación. Las capas 2D no cambian en nada.
 
 ## Decisiones de diseño (con su porqué)
 
@@ -23,7 +23,7 @@ Props nuevas (valor en `v[0]`, o `v[0..2]` donde se indica): `AnchorZ`, `ScaleY`
 
 **D4. La Profundidad actual pasa a ser la Z de Posición sin cambiar de datos.** `Layer.depth` (el plano BG/MG/FG o la distancia de la cámara) y la pista `Depth` (desplazamiento) siguen sumándose (`depth_at`). La fila muestra `depth_at(f)` (antes mostraba solo el desplazamiento: un FG a z=600 decía «z 0»); al editar se guarda `dz = valor - layer.depth`. El botón «Cambiar de espacio» (2D/BG/MG/FG) sigue poniendo `Layer.depth` como hoy.
 
-**D5. Orden de rotaciones como AE:** `M = Rz(r) · Ry(ry) · Rx(rx) · Rz(oz) · Ry(oy) · Rx(ox)` (Orientación primero, luego X, Y, Z). `r` es la `Rotation` de siempre y queda la más externa: por eso un padre con giro 2D compone sumando `r` (como hoy) y los tests de padres no cambian. Convención de signo de `Rz`: la de `XKey::apply` (`x*cos - y*sin`, y hacia abajo). Rx/Ry: positivo = el lado superior/derecho se aleja de la cámara (documentarlo en la ayuda de la fila). Si `rx = ry = ox = oy = 0` (sin inclinación) la orientación Z se pliega en `r` (`r + oz`) en un único sitio (`XKey::folded`, usado al principio de `effective_inner`) y todo el camino afín de hoy sigue valiendo.
+**D5. Orden de rotaciones como en el software profesional:** `M = Rz(r) · Ry(ry) · Rx(rx) · Rz(oz) · Ry(oy) · Rx(ox)` (Orientación primero, luego X, Y, Z). `r` es la `Rotation` de siempre y queda la más externa: por eso un padre con giro 2D compone sumando `r` (como hoy) y los tests de padres no cambian. Convención de signo de `Rz`: la de `XKey::apply` (`x*cos - y*sin`, y hacia abajo). Rx/Ry: positivo = el lado superior/derecho se aleja de la cámara (documentarlo en la ayuda de la fila). Si `rx = ry = ox = oy = 0` (sin inclinación) la orientación Z se pliega en `r` (`r + oz`) en un único sitio (`XKey::folded`, usado al principio de `effective_inner`) y todo el camino afín de hoy sigue valiendo.
 
 **D6. Cómo se dibuja una inclinación en perspectiva: un plano proyectado es una homografía; se alabea la capa ya dibujada.** `tiny-skia` solo es afín, así que:
 - Una capa 3D **sin** inclinación y con cámara sin rotación X/Y/orientación/interés sigue por el camino afín de hoy (`effective_at`: escala de perspectiva + traslación + giro). Cero cambio de píxeles, cero costo extra, los 348 tests intactos.
@@ -37,7 +37,7 @@ Props nuevas (valor en `v[0]`, o `v[0..2]` donde se indica): `AnchorZ`, `ScaleY`
 - Cámara → vista: `v = Rcᵀ · (W - C)`, `C = (cam.x, cam.y, cam.depth_at(f))`; pantalla `= (w/2, h/2) + (v.x, v.y) · CAM_DIST / v.z`. Sin rotación X/Y, `v.z = z - zcam` y `v.xy = Rz(-r)(q - c - cam.xy)`: es exactamente lo de `effective_at` y el test `la_camara_mueve_y_gira_lo_que_ve_pero_no_las_capas_2d` (r = 90 → `effective_at.r = -90`) sigue valiendo.
 - Homografía de la capa: sea `A` la matriz 3×3 cuyas columnas son `M·S·e_x`, `M·S·e_y` y el término constante de `W` (las tres coordenadas son afines en `(u, v, 1)`); `B = Rcᵀ · (A con C restada de la 3.ª columna)`; `H = [CAM_DIST·B₀ + (w/2)·B₂; CAM_DIST·B₁ + (h/2)·B₂; B₂]`. Se multiplica por la escala de salida a cada lado (`S_out · H · S_out⁻¹`).
 - **Padres y colecciones**: `XKey::compose` conserva la inclinación del hijo (`sp` propio; `parent.r` se suma a `r`, `parent.s` multiplica `s`, y el pliegue del anclaje suma la parte Z a `dz`). La inclinación 3D **de un padre no se hereda** (fuera de alcance; ver deuda).
-- Cámaras (Fase 3): `Rig.rot` de **un nodo** = `M` con los valores de la capa Cámara (Orientación, Rotación X/Y/Z). De **dos nodos** = base «mirar a»: `fwd = normalize(I - C)`, `I = Interest` (mismo origen centrado, defecto `(0,0,0)`), `right = normalize(up_mundo × fwd)` con `up_mundo = (0,-1,0)` (y hacia abajo), `up = fwd × right`; luego se aplica `Rz(r)` (la Rotación Z de la cámara = alabeo, conserva el sentido de hoy «Giro de la cámara»). Con el defecto `I = (0,0,0)` y `C = (0,0,-2400)` la imagen es idéntica a la de un nodo sin giro: cambiar de tipo no salta. En dos nodos las filas Orientación y Rotación X/Y no se muestran ni se aplican (AE las deja activas; se simplifica porque componer dos orientaciones no aporta y se documenta). Si `I == C` (dirección nula) se usa la rotación de un nodo.
+- Cámaras (Fase 3): `Rig.rot` de **un nodo** = `M` con los valores de la capa Cámara (Orientación, Rotación X/Y/Z). De **dos nodos** = base «mirar a»: `fwd = normalize(I - C)`, `I = Interest` (mismo origen centrado, defecto `(0,0,0)`), `right = normalize(up_mundo × fwd)` con `up_mundo = (0,-1,0)` (y hacia abajo), `up = fwd × right`; luego se aplica `Rz(r)` (la Rotación Z de la cámara = alabeo, conserva el sentido de hoy «Giro de la cámara»). Con el defecto `I = (0,0,0)` y `C = (0,0,-2400)` la imagen es idéntica a la de un nodo sin giro: cambiar de tipo no salta. En dos nodos las filas Orientación y Rotación X/Y no se muestran ni se aplican (otros programas las dejan activas; se simplifica porque componer dos orientaciones no aporta y se documenta). Si `I == C` (dirección nula) se usa la rotación de un nodo.
 
 ## Fases
 Cada fase se puede fusionar sola, con `cargo test` verde y la app usable. Orden recomendado: 1 → 2 → 3; las fases 2 y 3 se pueden lanzar en la misma entrega que la 1 si se quiere que ningún control quede sin efecto visible (ver Riesgos de la Fase 1).
@@ -46,7 +46,7 @@ Cada fase se puede fusionar sola, con `cargo test` verde y la app usable. Orden 
 
 ### Fase 1 — Datos, filas del montaje y edición con claves
 
-**Resultado:** en el montaje, una capa 3D y la Cámara muestran las filas de After Effects, con valores editables y claves; las capas 2D se ven y se comportan igual que hoy. Todavía no se dibujan Rotación X/Y, Orientación, Escala Y/Z ni Anclaje Z (se guardan y se animan).
+**Resultado:** en el montaje, una capa 3D y la Cámara muestran las filas habituales del software profesional, con valores editables y claves; las capas 2D se ven y se comportan igual que hoy. Todavía no se dibujan Rotación X/Y, Orientación, Escala Y/Z ni Anclaje Z (se guardan y se animan).
 
 **Criterios de aceptación**
 - [ ] `cargo test` pasa con los 348 existentes (modificados solo los dos que codifican la lista de filas 3D: ver Pruebas) y los nuevos.
@@ -57,7 +57,7 @@ Cada fase se puede fusionar sola, con `cargo test` verde y la app usable. Orden 
 - [ ] Editar solo la Z de Posición en un cuadro donde ya hay clave de `Position` crea clave de `Depth` en ese cuadro y `Position` no cambia; el valor mostrado en una capa FG (`Layer.depth = plane_z(2)`) es `depth_at`, y al editar a un valor `v` queda `dz = v - layer.depth`.
 - [ ] Editar la Escala Y de una capa 3D con `s = 2` a `4` guarda `ScaleY = 2.0` (proporción) y la Escala X sigue en 2.
 - [ ] Capa con `locked` no se edita (igual que hoy en `Act::EditValue`).
-- [ ] Teclas `A P S R T` siguen mostrando la fila correspondiente; se añaden `Mayús`-combinaciones no nuevas: `R` en una capa 3D muestra Orient, RotX, RotY y Rotación Z juntas (como AE: «R» abre las rotaciones); `U` muestra las animadas, incluyendo las de las Props nuevas.
+- [ ] Teclas `A P S R T` siguen mostrando la fila correspondiente; se añaden `Mayús`-combinaciones no nuevas: `R` en una capa 3D muestra Orient, RotX, RotY y Rotación Z juntas (como en el software profesional: «R» abre las rotaciones); `U` muestra las animadas, incluyendo las de las Props nuevas.
 - [ ] Se revierte el cambio de etiquetas de `montage.rs` de #208 (`"Posición X · Y"`, `"Posición Z (distancia)"`, `"Giro de la cámara"`): las etiquetas salen de `Prop::row_label(is_camera, ...)`.
 
 **Archivos**
@@ -170,7 +170,7 @@ Cada fase se puede fusionar sola, con `cargo test` verde y la app usable. Orden 
 **Riesgos**
 - Seguridad: `Interest` y rotaciones salen de un archivo: `sanitize` ya valida números finitos; `Rig` normaliza con guarda (`len < 1e-6` → un nodo).
 - Rendimiento y costo: con cámara que gira en 3D, **todas** las capas 3D visibles pasan por el alabeo (antes solo las inclinadas): N capas × ~10 ms a 1280×720. 10 capas ≈ 100 ms por cuadro de exportación a escala 1.0 (aceptable; 24 fps × 10 s ≈ 25 s de más en 240 cuadros: informar en la barra de progreso existente de `export_sequence_range`, que ya tiene cancelación). En el visor, mismo caso: puede requerir la caché de la Fase 2 (clave de caché por cuadro).
-- UX: gimbal lock con `RotX = ±90°` en un nodo (limitación conocida de ángulos de Euler, igual que AE); en dos nodos con la cámara justo encima del punto de interés la base es inestable (respaldo de arriba). Ocultar `Orient/RotX/RotY` en dos nodos puede confundir a quien viene de AE: tooltip explicativo en el combo.
+- UX: gimbal lock con `RotX = ±90°` en un nodo (limitación conocida de ángulos de Euler, igual que en el software profesional); en dos nodos con la cámara justo encima del punto de interés la base es inestable (respaldo de arriba). Ocultar `Orient/RotX/RotY` en dos nodos puede confundir a quien viene de otro programa de motion graphics: tooltip explicativo en el combo.
 
 ---
 

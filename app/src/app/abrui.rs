@@ -1,4 +1,4 @@
-//! Importar y exportar pinceles de Photoshop (`.abr`): ventanas con el resumen y con todo lo que no se conserva.
+//! Importar y exportar pinceles `.abr`: ventanas con el resumen y con todo lo que no se conserva.
 
 use super::*;
 use crate::abr::{self, AbrFile};
@@ -71,9 +71,9 @@ fn summarize<'a>(lists: impl Iterator<Item = &'a Vec<String>>) -> Vec<(String, u
 }
 
 impl LeonApp {
-    /// Pide un archivo `.abr` y lo lee. Si no es un ABR de Photoshop, dice por qué.
+    /// Pide un archivo `.abr` y lo lee. Si no es un ABR de pinceles válido, dice por qué.
     pub(super) fn abr_start_import(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Pinceles de Photoshop", &["abr"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new().add_filter("Pinceles .abr", &["abr"]).pick_file() else { return };
         let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         match abr::read_abr(&path) {
             Ok(f) => {
@@ -97,7 +97,7 @@ impl LeonApp {
         match abr::read_abr(path) {
             Err(e) => self.abr_report = Some(ReportUi { title: "No se pudo importar".into(), general: vec![e], per: vec![] }),
             Ok(f) => {
-                self.abr_import = Some(ImportUi { file_name, abr: f, category: "Kyle Brush Presets".into() });
+                self.abr_import = Some(ImportUi { file_name, abr: f, category: "Pinceles importados".into() });
                 if std::env::var("LEONTOON_ABR_DEMO").is_err() {
                     return;
                 }
@@ -110,7 +110,7 @@ impl LeonApp {
                     }
                 }
                 let (w, h) = (self.project.width, self.project.height);
-                let mut layer = Layer::new("Pinceles de Photoshop");
+                let mut layer = Layer::new("Pinceles .abr");
                 layer.kind = LayerKind::Bitmap;
                 let mut raster = crate::raster::Raster::new(w, h);
                 for (i, k) in keys.iter().enumerate() {
@@ -196,7 +196,7 @@ impl LeonApp {
             (Scope::Category, Some(k)) => k.0.clone(),
             _ => "Mis pinceles".to_string(),
         };
-        let Some(path) = rfd::FileDialog::new().add_filter("Pinceles de Photoshop (ABR versión 2)", &["abr"]).set_file_name(format!("{suggested}.abr")).save_file() else { return };
+        let Some(path) = rfd::FileDialog::new().add_filter("Pinceles ABR (versión 2)", &["abr"]).set_file_name(format!("{suggested}.abr")).save_file() else { return };
         match abr::export_v2(&list) {
             Ok((bytes, rep)) => match std::fs::write(&path, bytes) {
                 Ok(()) => {
@@ -216,7 +216,7 @@ impl LeonApp {
         if let Some(ui) = &mut self.abr_import {
             let mut go = false;
             let mut cancel = false;
-            egui::Window::new("Importar pinceles de Photoshop").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui_| {
+            egui::Window::new("Importar pinceles .abr").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui_| {
                 ui_.set_width(420.0);
                 let a = &ui.abr;
                 ui_.label(RichText::new(format!("{} · ABR versión {}.{}", ui.file_name, a.version.0, a.version.1)).color(MU));
@@ -262,7 +262,7 @@ impl LeonApp {
             let mut go = false;
             let mut cancel = false;
             let cur = self.brush_preset.clone();
-            egui::Window::new("Exportar pinceles a Photoshop").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::Window::new("Exportar pinceles .abr").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
                 ui.set_width(400.0);
                 ui.label("Qué pinceles van al archivo:");
                 ui.add_enabled_ui(cur.is_some(), |ui| {
@@ -274,7 +274,7 @@ impl LeonApp {
                     ex.scope = Scope::Mine;
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new("Se escribe ABR versión 2, que Photoshop abre. Solo guarda la forma, el diámetro, la dureza, el espaciado, la redondez y el ángulo: las dinámicas, los efectos, el flujo y la opacidad no caben, y el informe te dirá cuáles se pierden en cada pincel.").size(11.5).color(MU));
+                ui.label(RichText::new("Se escribe ABR versión 2, un formato que abre el software de ilustración profesional. Solo guarda la forma, el diámetro, la dureza, el espaciado, la redondez y el ángulo: las dinámicas, los efectos, el flujo y la opacidad no caben, y el informe te dirá cuáles se pierden en cada pincel.").size(11.5).color(MU));
                 ui.horizontal(|ui| {
                     if ui.button("Elegir archivo y exportar…").clicked() {
                         go = true;

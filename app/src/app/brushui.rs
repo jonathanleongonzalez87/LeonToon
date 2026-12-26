@@ -410,19 +410,19 @@ impl LeonApp {
                 muted(ui, "Los pinceles incluidos no se modifican: duplícalo para tener tu propia copia.");
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Importar .abr…").on_hover_text("Pinceles de Photoshop: formas y parámetros que se puedan leer; avisa de lo demás").clicked() {
+                if ui.small_button("Importar .abr…").on_hover_text("Pinceles .abr: formas y parámetros que se puedan leer; avisa de lo demás").clicked() {
                     self.abr_start_import();
                 }
                 if ui.small_button("Biblioteca…").on_hover_text("Trae al proyecto pinceles guardados antes en este equipo").clicked() {
                     self.open_library_window();
                 }
-                if ui.small_button("Exportar .abr…").on_hover_text("Guarda pinceles en un archivo de Photoshop (versión 2) y avisa de lo que no cabe").clicked() {
+                if ui.small_button("Exportar .abr…").on_hover_text("Guarda pinceles en un archivo .abr (versión 2) y avisa de lo que no cabe").clicked() {
                     self.abr_start_export();
                 }
             });
             // Lo que no se conservó al importar este pincel.
             if let Some(p) = selected.as_ref().filter(|p| !p.notes.is_empty()) {
-                egui::CollapsingHeader::new(RichText::new(format!("No se conservó de Photoshop ({})", p.notes.len())).size(11.5).color(ACCENT2)).id_salt("preset_notes").show(ui, |ui| {
+                egui::CollapsingHeader::new(RichText::new(format!("No se conservó del .abr ({})", p.notes.len())).size(11.5).color(ACCENT2)).id_salt("preset_notes").show(ui, |ui| {
                     for n in &p.notes {
                         ui.label(RichText::new(format!("• {n}")).size(11.0).color(MU));
                     }

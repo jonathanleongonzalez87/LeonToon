@@ -1,7 +1,7 @@
 # LeonToon — hoja de valores y reglas
 
 Fuentes:
-- **Original (Deep mode)**: `referencia externa`, función `referencia externa`, y sus valores por defecto en `referencia externa` del programa instalado.
+- **Referencia externa**: valores observados en otro programa de animación 2D.
 - **Versión web de la persona** (`leontoon/` y `leontoon.html`, su propio proyecto): interfaz, colores, salas, atajos y reglas de la barra de tiempo / Xsheet / StoryBoard. Se reescribió todo en Rust; no se copió código.
 
 ## Papel cebolla
@@ -12,11 +12,12 @@ Fuentes:
 | Límite de opacidad | 0 … 1 | referencia externa |
 | Modo | por fotogramas | referencia externa |
 | Peso por distancia (por defecto) | `w(d) = 1 − (d−1)/10` → 1.0, 0.9, 0.8 … 0.1 | referencia externa |
-| Opacidad del dibujo a distancia d | `0.2 + (0.8 − 0.2)·w(d)` → 0.80, 0.74, 0.68 … 0.26 | referencia externa |
+| Opacidad del dibujo a distancia d | `0.2 + (0.8 − 0.2)·w(d)` → 0.80, 0.74, 0.68 … 0.26 | referencia externa; **derivado** |
 | Máximo de dibujos por lado | 10 | referencia externa |
-| Dibujos por defecto | 1 antes, 1 después | referencia externa |
-| Degradado exponencial (opción) | `0.8 · 0.55^(d−1)` | versión web (`onionWeight`, 'exp') con el máximo del original |
+| Dibujos por defecto | 1 antes, 1 después | referencia externa; **derivado** |
+| Degradado exponencial (opción) | `0.8 · 0.55^(d−1)` | versión web (`onionWeight`, 'exp') con el máximo de la referencia externa |
 | Colores antes / después | rojo (255,0,0) / verde (55,120,55) | referencia externa |
+| Intensidad (multiplicador) | 100 % | decidido aquí (estimado) |
 
 ## Claves de animación (sala Animación)
 - Cada clave guarda x, y, rotación (°), escala, opacidad e interpolación hacia la siguiente: Lineal, Suave o Escalón (versión web, `engine/anim.js`).
@@ -30,7 +31,7 @@ Fuentes:
 | Bucle al reproducir | desactivado por defecto | referencia externa |
 | Al llegar al final con bucle | vuelve al inicio sin pausa | referencia externa |
 | Al llegar al final sin bucle | se queda en el último fotograma y para | referencia externa |
-| FPS por defecto | 24 | referencia externa |
+| FPS por defecto | 24 | referencia externa y versión web |
 | Tamaño por defecto | 1280 × 720 | versión web (`newProjectDialog`) |
 | Bucle | activado | versión web (`loop: true`) |
 | Rango de reproducción | doble clic abajo en la barra de tiempo = 1 segundo (fps fotogramas) | versión web (`onDbl`) |
@@ -51,12 +52,12 @@ StoryBoard · Basics · Limpieza · Dibujo · Animación · Timing · Xsheet · 
 Herramienta Texto en el visor (las capas de Texto sí existen y se editan en el panel N), Cortador, Esqueleto/huesos, limpieza automática. La presión de tableta está programada, pero no probada con hardware real.
 
 ## Ronda 2 (selección, paletas, sustitución, vídeo)
-- Paletas de escena «Boceto», «Limpieza» y «Color» como en referencia externa; rojo #b33939, verde #3f833f, azul #3f3f95 medidos en esa captura. «Cambiar en la escena» recolorea todos los trazos que usaban ese color (como las paletas del original).
+- Paletas de escena «Boceto», «Limpieza» y «Color»; rojo #b33939, verde #3f833f, azul #3f3f95 (referencia externa). «Cambiar en la escena» recolorea todos los trazos que usaban ese color.
 - Sustitución de dibujo: número y deslizador eligen qué dibujo de la capa se ve en la celda actual; los fotogramas que muestran el mismo dibujo comparten número en el Xsheet.
 - Selección (V): clic o recuadro; arrastrar mueve, esquinas escalan (Mayús = libre), asa superior gira; voltear, girar 90°, aplicar color, borrar, copiar/pegar. Tamaño de asas 9 px (estimado).
 - Vídeo MP4 con ffmpeg (H.264, yuv420p; estimado); ffmpeg se busca en el PATH, junto al programa o en Descargas.
 
-## Zoom (ronda 3, leído del original)
+## Zoom (ronda 3)
 | Valor | Dato | Fuente |
 |---|---|---|
 | Niveles de zoom del visor | 1, 1.25, 1.6, 2, 2.5, 3.3, 4, 5, 6.3, 8, 10, 12.5, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 320, 400, 500, 630, 800, 1000 … 80000 % | referencia externa |
@@ -67,10 +68,10 @@ Herramienta Texto en el visor (las capas de Texto sí existen y se editan en el 
 | Xsheet: tamaño de letra | `17·zoom/10 − 5` px (12 px a zoom 10) | referencia externa |
 
 ## Atajos de herramientas
-El original usa Alt + tecla (`referencia externa` en `referencia externa`, leídos en `referencia externa`; p. ej. Zoom = Alt+Z). LeonToon conserva las teclas sueltas de la versión web de la persona (B, P, E, V…), porque así lo pidió.
+LeonToon conserva las teclas sueltas de la versión web de la persona (B, P, E, V…), porque así lo pidió.
 
-## Tipos de curva del original
-`referencia externa` registra los tipos de columna DRAWING, SOUND, TIMING, 3DPATH, BEZIER, EASE, EXPR, QUATERNIONPATH, ANNOTATION, VELOBASED. LeonToon ofrece Lineal / Suave (cúbica) / Escalón; las curvas Bézier editables siguen pendientes. La fórmula de EASE del original no se encontró en este ejecutable (estará en una biblioteca aparte): la curva Suave sigue siendo **estimada** (la de la versión web).
+## Tipos de curva
+LeonToon ofrece Lineal / Suave (cúbica) / Escalón; las curvas Bézier editables siguen pendientes. La curva Suave es **estimada** (la de la versión web).
 
 ## Interfaz y arquitectura (prototipo v0.3 de la persona, «LeonToon — Prototipo de interfaz v0.3.html»)
 - **Arranque**: bienvenida con la ilustración del puma, «El León Solitario», porcentaje y mensajes (Iniciando, Preparando la mesa de luz, Cargando pinceles, Afilando lápices, Ordenando la hoja de exposición, Listo). Dura 3,4 s con curva `1 − (1 − p)²` y 0,35 s de pausa; «Omitir», Esc o Intro la saltan. Después, la pantalla de inicio.
@@ -80,7 +81,7 @@ El original usa Alt + tecla (`referencia externa` en `referencia externa`, leíd
 - **Pestañas**: se guardan en el archivo `.ltoon` (tipo y nombre propio). Clic elige, doble clic renombra, x o clic central cierra, arrastrar reordena; «+» añade una sala por grupos (Producción, Dibujo, Animación, Composición y salida) o reemplaza el conjunto.
 - **Paneles**: barra de herramientas (44 px), cabecera de herramienta (34 px), mesa de luz con píldoras (zoom, 2D/3D, Mesa de luz, Guías, Papel cebolla), barra lateral N (236 px; Ítem, Herramienta, Vista), área de línea de tiempo con «Línea de tiempo / Hoja de exposición», columna derecha de 268 px con Capas y Propiedades. La cabecera de Propiedades cambia el editor: Propiedades de la sala, Biblioteca de paletas, Editor de curvas, Explorador, Esquema, Sustitución de dibujo, Vista previa.
 - **Herramientas** por modo (Tab): objeto = Seleccionar V, Rotación W, Punto de anclaje Y, Cámara C, Mano H, Rotar vista Ctrl+R, Zoom (rueda); edición = Seleccionar V, Pincel B, Lápiz vectorial L, Pluma P, Texto Ctrl+T*, Formas Q, Borrador E, Relleno F, Cuentagotas I, Mano, Rotar vista, Zoom. (* pendiente: está en la barra pero no hace nada todavía.) T oculta herramientas, N la barra lateral, O el papel cebolla.
-- **Papel cebolla de la interfaz**: 2 atrás y 2 adelante, hasta 12, opacidad del más cercano 40 % (10–80 %), ámbar `#fd6724` antes y azul `#5f8fb4` después. La caída por distancia sigue al original: `opacidad(d) = O · (0,25 + 0,75 · (1 − (d − 1)/10))`.
+- **Papel cebolla de la interfaz**: 2 atrás y 2 adelante, hasta 12, opacidad del más cercano 40 % (10–80 %), ámbar `#fd6724` antes y azul `#5f8fb4` después. La caída por distancia es: `opacidad(d) = O · (0,25 + 0,75 · (1 − (d − 1)/10))`.
 - **Colores**: ui-0 `#141312`, ui-1 `#1a1918`, ui-2 `#211f1e`, ui-3 `#2a2826`, ui-4 `#34312e`, línea `#2e2b29`/`#3a3633`, tinta `#f2e8da`/`#b5a898`/`#857a6e`, acento `#fd6724`/`#ff8a52`.
 - **Pendiente**: huesos y deformadores, herramienta Texto, punto de anclaje, cámara, rotar vista, preferencias (idioma de términos, escala de interfaz).
 
@@ -124,7 +125,7 @@ El prototipo ofrece 7 tipos (`ADDL`). El menú actual ofrece además Stop Motion
 
 ## Capas 3D y cámara
 
-Medido en After Effects (captura de la persona) y decidido en `docs/planes/propiedades-3d-camara.md`.
+Tomado de un programa profesional de motion graphics (captura de la persona) y decidido en `docs/planes/propiedades-3d-camara.md`.
 
 - **Capas 2D**: Posición x·y en una fila, Rotación de un solo valor; siguen fijas a la cámara, como una interfaz pegada a ella.
 - **Capas 3D y Cámara**: el montaje muestra Punto de anclaje, Posición, Escala y Orientación con x·y·z en una fila, Rotación X, Y y Z en filas separadas y Opacidad. La Z de Posición es la Profundidad de siempre y la Rotación Z, la Rotación de siempre; el resto de propiedades es opcional en el archivo, así que los proyectos viejos abren igual. La Escala Y y Z se guardan como proporción de la X.
