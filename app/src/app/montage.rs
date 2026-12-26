@@ -67,6 +67,18 @@ impl Default for MtState {
     }
 }
 
+/// Borde izquierdo, en pantalla, de la zona de tiempo visible: las columnas de capas son pegajosas y tapan lo que quede a su
+/// izquierda al desplazarse en horizontal. Nada del tiempo (regla, cabezal, clics) puede pasar de ahí.
+fn time_left(content_x: f32, view_x: f32, left_w: f32) -> f32 {
+    view_x.max(content_x) + left_w
+}
+
+/// Cuánto hay que pedir a la izquierda del cabezal al desplazar la vista hasta él, para que no quede debajo de las columnas.
+/// En una vista muy estrecha se pide menos, para que el cabezal siga cabiendo.
+fn head_lead(left_w: f32, view_w: f32, cell: f32) -> f32 {
+    (left_w + cell * 4.0).min((view_w - cell * 5.0).max(0.0))
+}
+
 /// Una fila de la línea de tiempo.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Row {
@@ -519,6 +531,7 @@ impl LeonApp {
         let o = resp.rect.min;
         let clip = ui.clip_rect();
         let (sx, sy) = (clip.min.x.max(o.x), clip.min.y.max(o.y));
+        let time_x = time_left(o.x, clip.min.x, left_w);
         let tx = |f: u32| o.x + left_w + f as f32 * cell;
         let frame = self.frame;
         let sel_set = self.selected_layers();
@@ -555,6 +568,9 @@ impl LeonApp {
             painter.vline(x, (o.y + HEAD_H)..=(o.y + HEAD_H + rows.len() as f32 * rh), stk(1.0, Color32::from_black_alpha(if strong { 110 } else { 45 })));
         }
         let mut drag_state: Option<(usize, Prop, u32)> = ui.data(|d| d.get_temp(ui.id().with("mt_key_drag")));
+        // Las barras y claves que quedan debajo de las columnas tampoco reciben el puntero.
+        let full_clip = ui.clip_rect();
+        ui.set_clip_rect(Rect::from_min_max(Pos2::new(time_x, full_clip.min.y), full_clip.max));
         for (ri, row) in rows.iter().enumerate() {
             let y = row_y(ri);
             match *row {
@@ -691,9 +707,10 @@ impl LeonApp {
                 Row::Group(_) => {}
             }
         }
+        ui.set_clip_rect(full_clip);
         // Clic en la zona de tiempo: elige la capa y lleva el cabezal; doble clic en una fila de propiedad crea una clave.
         if let Some(p) = resp.interact_pointer_pos() {
-            if p.x >= o.x + left_w && p.y >= o.y + HEAD_H && (resp.clicked() || resp.double_clicked()) {
+            if p.x >= time_x && p.y >= o.y + HEAD_H && (resp.clicked() || resp.double_clicked()) {
                 let ri = ((p.y - o.y - HEAD_H) / rh).floor();
                 let f = ((p.x - o.x - left_w) / cell).floor().max(0.0) as u32;
                 if ri >= 0.0 && (ri as usize) < rows.len() && f < len {
@@ -1117,7 +1134,9 @@ impl LeonApp {
             }
         }
         let ruler = Rect::from_min_size(Pos2::new(o.x + left_w, sy), Vec2::new(len as f32 * cell + 60.0, HEAD_H));
-        painter.rect_filled(ruler, 0.0, BG3);
+        // La regla y el cabezal se recortan a la zona de tiempo: se pintan después de las columnas y si no las pisarían.
+        let time = painter.with_clip_rect(Rect::from_min_max(Pos2::new(time_x, sy), clip.max));
+        time.rect_filled(ruler, 0.0, BG3);
         // Cada cuántos cuadros va una etiqueta para que el texto del código de tiempo no se pise.
         let fps_u = self.project.fps.max(1);
         let min_gap = if self.time_mode == super::timecode::TimeMode::Seconds { 44.0 } else { 70.0 };
@@ -1125,20 +1144,20 @@ impl LeonApp {
         for f in f0..f1 {
             let x = tx(f);
             let maj = f % 4 == 0;
-            painter.vline(x, (sy + HEAD_H - if maj { 8.0 } else { 4.0 })..=(sy + HEAD_H), stk(1.0, if maj { Color32::from_gray(0x88) } else { Color32::from_gray(0x55) }));
+            time.vline(x, (sy + HEAD_H - if maj { 8.0 } else { 4.0 })..=(sy + HEAD_H), stk(1.0, if maj { Color32::from_gray(0x88) } else { Color32::from_gray(0x55) }));
             let label_every = if self.time_mode == super::timecode::TimeMode::Frames { 2 } else { stride };
             if f % label_every == 0 && f != frame && (cell >= 9.0 || label_every > 2) {
-                painter.text(Pos2::new(x + 2.0, sy + 8.0), Align2::LEFT_CENTER, self.ruler_text(f), FontId::proportional(9.5), MU);
+                time.text(Pos2::new(x + 2.0, sy + 8.0), Align2::LEFT_CENTER, self.ruler_text(f), FontId::proportional(9.5), MU);
             }
         }
         // Cabezal
         let hxp = tx(frame) + cell / 2.0;
-        painter.vline(hxp, (sy)..=(o.y + HEAD_H + rows.len() as f32 * rh), stk(1.5, ACCENT));
+        time.vline(hxp, (sy)..=(o.y + HEAD_H + rows.len() as f32 * rh), stk(1.5, ACCENT));
         let lab = Rect::from_center_size(Pos2::new(hxp, sy + HEAD_H / 2.0), Vec2::new(24.0, 15.0));
-        painter.rect_filled(lab, 3.0, ACCENT);
-        painter.text(lab.center(), Align2::CENTER_CENTER, format!("{}", frame + 1), FontId::proportional(10.0), ACCENT_INK);
+        time.rect_filled(lab, 3.0, ACCENT);
+        time.text(lab.center(), Align2::CENTER_CENTER, format!("{}", frame + 1), FontId::proportional(10.0), ACCENT_INK);
         // Clic o arrastre en la regla: mueve el cabezal.
-        let rr = ui.interact(ruler.intersect(Rect::from_min_max(Pos2::new(clip.min.x.max(o.x + left_w), sy), Pos2::new(clip.max.x, sy + HEAD_H))), ui.id().with("mt_ruler"), Sense::click_and_drag());
+        let rr = ui.interact(ruler.intersect(Rect::from_min_max(Pos2::new(time_x, sy), Pos2::new(clip.max.x, sy + HEAD_H))), ui.id().with("mt_ruler"), Sense::click_and_drag());
         if rr.clicked() || rr.dragged() {
             if let Some(p) = rr.interact_pointer_pos() {
                 let f = (((p.x - o.x - left_w) / cell).floor().max(0.0) as u32).min(len.saturating_sub(1));
@@ -1147,7 +1166,9 @@ impl LeonApp {
         }
         // Mantiene el cabezal a la vista cuando cambia de cuadro por otro lado.
         if self.mt.last_frame != Some(frame) {
-            ui.scroll_to_rect(Rect::from_min_size(Pos2::new(tx(frame), o.y), Vec2::new(cell, 10.0)).expand2(Vec2::new(cell * 4.0, 0.0)), None);
+            // En vertical se pide lo que ya se ve (`sy`), para no saltar arriba del todo al cambiar de cuadro.
+            let x0 = tx(frame) - head_lead(left_w, clip.width(), cell);
+            ui.scroll_to_rect(Rect::from_min_max(Pos2::new(x0, sy), Pos2::new(tx(frame) + cell * 5.0, sy + 10.0)), None);
             self.mt.last_frame = Some(frame);
         }
     }
@@ -1468,5 +1489,19 @@ mod tests {
         an[0][Prop::RotY.index()] = true;
         let rows = build_rows_ex(&[false], &[false], &[true], &[true], &[true], &an, &[], &[], 0, false, &[false], &Some(Reveal::Animated));
         assert_eq!(rows, vec![Row::Layer(0), Row::Prop(0, Prop::RotY)]);
+    }
+
+    #[test]
+    fn scrolled_time_never_reaches_the_layer_columns() {
+        // Contenido desplazado 600 px: la zona de tiempo sigue empezando donde acaban las columnas, no 600 px antes.
+        assert_eq!(time_left(-550.0, 50.0, 768.0), 818.0);
+        assert_eq!(time_left(50.0, 50.0, 768.0), 818.0);
+    }
+
+    #[test]
+    fn following_the_head_leaves_it_to_the_right_of_the_columns() {
+        assert!(head_lead(768.0, 1500.0, 20.0) >= 768.0);
+        // Vista más estrecha que las columnas: el cabezal (y su margen derecho) siguen entrando.
+        assert!(head_lead(768.0, 500.0, 20.0) + 20.0 * 5.0 <= 500.0);
     }
 }
