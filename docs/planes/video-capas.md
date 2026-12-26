@@ -135,7 +135,7 @@ Elegir archivo (mp4, mov, m4v) → comprobar ffmpeg → `probe` en un hilo → p
   - ffmpeg y ffprobe siempre con argumentos en array, `file:` delante de la ruta, `-protocol_whitelist file` y `-f mov` (un archivo disfrazado de lista de reproducción no abre otras rutas ni la red).
   - Un `.ltoon` ajeno trae rutas: rechazar UNC y URL antes incluso de comprobar si existen (evita conexiones de red al abrir), exigir extensión de video, `rel` relativa y `key` hex. La caché nunca se toma del `.ltoon` como ruta.
   - Regenerar al abrir ejecuta ffmpeg sobre un archivo local que el `.ltoon` señala; las reglas anteriores lo acotan.
-  - `find_ffmpeg` ya busca dentro de Descargas: un `ffmpeg.exe` descargado allí se ejecutaría. Es anterior a esta tarea; queda en deuda.
+  - `find_ffmpeg` solo mira la ruta que señaló la persona, el `PATH`, junto al programa y los paquetes de winget.
 - **Rendimiento y costo** (estimaciones salvo lo medido)
   - Caché: 150–350 KB por cuadro 1080p real → 30 s a 30 fps ≈ 140–320 MB; WAV ≈ 11 MB por minuto. El video sintético de prueba dio ~95 KB por cuadro.
   - Extracción: medido 8,5× tiempo real con video sintético; con video real esperar 3–10×.
@@ -159,7 +159,10 @@ Dibujar o rotoscopiar dentro del video; velocidad, bucle e invertir; WebM, MKV u
 
 ## Deuda para los próximos ciclos
 - En la línea de tiempo horizontal y en «Entrada» del panel, recortar una capa de **audio** la desplaza en vez de recortarla (comportamiento anterior): con el video recortado ahí, su audio no acompaña. V2 (enlace) debe usar `trim_in`.
-- El video dentro de una precomposición, o con fusión o inclinación, se compone en la CPU y lee el JPEG en el hilo de la interfaz.
+- Con fusión, inclinación o precomposición, los cuadros siguientes se precargan en otro hilo, pero la escena se compone en la CPU en el hilo de la interfaz (~14 ms por cuadro a 1080p medidos, sin contar la subida de la textura).
 - Cambiar los fps del proyecto no recorta la salida de las capas de video hasta el siguiente deshacer o al abrir; se mantiene el último cuadro.
 - Si la app se mata a la fuerza durante una importación, ffmpeg termina por su cuenta y queda una carpeta `.parcial` (contarla en el vaciado de V2).
-- Candidata: limitar dónde busca `find_ffmpeg` dentro de Descargas.
+- Exportar a escala reducida muestrea los cuadros de 1920 sin reducirlos antes (puede verse algo de dentado).
+- Audio en una ruta de red fuera de la carpeta del proyecto: suena en la sesión en que se importó, pero al volver a abrir el `.ltoon` no se busca (evita conectar con equipos escritos en un proyecto ajeno).
+- Las rutas de las secuencias Stop Motion de un `.ltoon` pueden apuntar a la red (comportamiento anterior, sin revisar en esta tarea).
+- `find_ffmpeg` ya no busca en Descargas ni en `C:\ffmpeg`: quien lo tenga ahí lo señala una vez (se guarda en `%APPDATA%\LeonToon\ffmpeg.txt`). Anotarlo en las notas del release.
