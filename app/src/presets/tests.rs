@@ -39,7 +39,7 @@ fn builtin_presets_are_valid_unique_and_paint() {
         for i in 0..=30 {
             ls.push([20.0 + i as f32 * 5.0, 60.0]);
         }
-        assert!(ls.buf.data.chunks_exact(4).any(|px| px[3] > 0), "{} no pinta", p.name);
+        assert!(ls.buf.data().chunks_exact(4).any(|px| px[3] > 0), "{} no pinta", p.name);
     }
 }
 
@@ -308,7 +308,7 @@ fn presets_reproduce_the_same_stroke_after_a_save_cycle() {
         }
         let mut out = crate::raster::Raster::new(200, 100);
         ls.finish_into(&mut out);
-        out.data
+        out.data().to_vec()
     };
     assert_eq!(paint(&find(&p.brush_presets, &k).unwrap().setup), paint(&find(&back.brush_presets, &k).unwrap().setup));
 }

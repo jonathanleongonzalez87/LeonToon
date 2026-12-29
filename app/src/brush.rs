@@ -702,6 +702,7 @@ impl LiveStroke {
             None => (1.0, 1.0),
         };
         let tex_img = self.spec.texture_img.clone();
+        let data = self.buf.data_mut();
         for y in y0..y1 {
             for x in x0..x1 {
                 let (dx, dy) = (x as f32 + 0.5 - c[0], y as f32 + 0.5 - c[1]);
@@ -745,7 +746,7 @@ impl LiveStroke {
                     continue;
                 }
                 let i = ((y * w + x) * 4) as usize;
-                let px = &mut self.buf.data[i..i + 4];
+                let px = &mut data[i..i + 4];
                 let keep = 1.0 - a;
                 let da = px[3] as f32 / 255.0;
                 let over_a = a + da * keep;
@@ -780,7 +781,7 @@ impl LiveStroke {
         let mut out = Vec::with_capacity(bw * bh * 4);
         for y in b[1]..b[3] {
             let i = ((y * self.buf.w + b[0]) * 4) as usize;
-            let row = &self.buf.data[i..i + bw * 4];
+            let row = &self.buf.data()[i..i + bw * 4];
             if wet <= 0.0 {
                 out.extend_from_slice(row);
                 continue;

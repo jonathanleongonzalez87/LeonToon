@@ -559,7 +559,7 @@ fn a_dab_from_a_real_tip_keeps_its_proportions() {
     let spec = crate::brush::BrushSpec::new(200.0, 1.0, [0, 0, 0], BrushParams { use_tip_image: true, spacing: 100.0, ..Default::default() }, 1).with_images(Some(std::sync::Arc::new(t.clone())), None);
     let mut ls = crate::brush::LiveStroke::new(300, 300, spec);
     ls.push([150.0, 150.0]);
-    let alpha = |x: u32, y: u32| ls.buf.data[((y * 300 + x) * 4 + 3) as usize];
+    let alpha = |x: u32, y: u32| ls.buf.data()[((y * 300 + x) * 4 + 3) as usize];
     let cols = (0..300).filter(|x| (0..300).any(|y| alpha(*x, y) > 8)).count() as f32;
     let rows = (0..300).filter(|y| (0..300).any(|x| alpha(x, *y) > 8)).count() as f32;
     let want = t.w as f32 / t.h as f32;

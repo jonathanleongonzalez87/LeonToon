@@ -83,7 +83,7 @@ impl Thumbs {
     }
 
     pub(super) fn put(&mut self, ctx: &egui::Context, key: PresetKey, setup: BrushSetup, r: &Raster) {
-        let img = egui::ColorImage::from_rgba_premultiplied([r.w as usize, r.h as usize], &r.data);
+        let img = egui::ColorImage::from_rgba_premultiplied([r.w as usize, r.h as usize], &r.data());
         let tex = ctx.load_texture("brush_thumb", img, egui::TextureOptions::LINEAR);
         self.map.insert(key, (setup, tex));
     }
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn cada_pincel_incluido_tiene_una_muestra_distinta() {
         let all = presets::builtin();
-        let samples: Vec<Vec<u8>> = all.iter().map(|p| render_thumb(&p.setup, None, None).data.to_vec()).collect();
+        let samples: Vec<Vec<u8>> = all.iter().map(|p| render_thumb(&p.setup, None, None).data().to_vec()).collect();
         for (i, a) in samples.iter().enumerate() {
             assert!(a.iter().any(|v| *v != 0), "«{}» sale en blanco", all[i].name);
             for (j, b) in samples.iter().enumerate().skip(i + 1) {
@@ -129,19 +129,19 @@ mod tests {
     #[test]
     fn la_punta_la_textura_y_la_dispersion_cambian_la_muestra() {
         let plain = BrushSetup { size: 18.0, ..BrushSetup::default() };
-        let base = render_thumb(&plain, None, None).data.to_vec();
+        let base = render_thumb(&plain, None, None).data().to_vec();
         // Media punta pintada y media vacía.
         let half = Arc::new(Gray { w: 16, h: 16, data: (0..256).map(|i| if i % 16 < 6 { 255 } else { 0 }).collect() });
 
         let tip = BrushSetup { params: BrushParams { use_tip_image: true, ..plain.params }, ..plain.clone() };
-        assert!(render_thumb(&tip, Some(half.clone()), None).data.to_vec() != base, "punta de imagen");
-        assert!(render_thumb(&tip, None, None).data.to_vec() == base, "sin la imagen se ve la punta redonda");
+        assert!(render_thumb(&tip, Some(half.clone()), None).data().to_vec() != base, "punta de imagen");
+        assert!(render_thumb(&tip, None, None).data().to_vec() == base, "sin la imagen se ve la punta redonda");
 
         let tex = BrushSetup { params: BrushParams { texture: TexKind::Image, texture_depth: 1.0, ..plain.params }, ..plain.clone() };
-        assert!(render_thumb(&tex, None, Some(half)).data.to_vec() != base, "textura");
+        assert!(render_thumb(&tex, None, Some(half)).data().to_vec() != base, "textura");
 
         let scattered = BrushSetup { params: BrushParams { scatter: 2.0, scatter_count: 3, ..plain.params }, ..plain.clone() };
-        assert!(render_thumb(&scattered, None, None).data.to_vec() != base, "dispersión");
+        assert!(render_thumb(&scattered, None, None).data().to_vec() != base, "dispersión");
     }
 
     #[test]

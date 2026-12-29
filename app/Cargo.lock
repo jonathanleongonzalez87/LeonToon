@@ -2097,6 +2097,7 @@ dependencies = [
  "ab_glyph",
  "arboard",
  "cpal",
+ "crc32fast",
  "eframe",
  "gif",
  "image",

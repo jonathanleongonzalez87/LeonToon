@@ -249,3 +249,39 @@ fn undo_after_a_capture_that_lengthens_the_project_removes_the_photo() {
     app.do_undo();
     assert_eq!(app.sm[&id].folder.seq.items.len(), 4, "se quita la foto capturada");
 }
+
+// ---------- 6. Copia sin cambios ----------
+
+#[test]
+fn an_unchanged_project_is_not_copied_again() {
+    fresh_data();
+    let mut app = window_app();
+    autosave_marked(&mut app, 7);
+    let copy = app.safety.autosave_path().unwrap();
+    // Una marca en el archivo: si la app lo vuelve a escribir, desaparece.
+    let again = |app: &mut LeonApp| {
+        std::fs::write(&copy, "marca").unwrap();
+        app.now += 1000.0;
+        app.autosave();
+        while app.safety.busy() {
+            std::thread::yield_now();
+        }
+        std::fs::read(&copy).unwrap() != b"marca"
+    };
+    assert!(!again(&mut app), "sin cambios no se vuelve a escribir");
+    let mut r = crate::raster::Raster::new(64, 36);
+    app.project.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r.clone())) }));
+    assert!(again(&mut app), "un dibujo nuevo se copia");
+    assert!(!again(&mut app));
+    r.edit(|pm| pm.fill(tiny_skia::Color::BLACK));
+    let d = std::sync::Arc::make_mut(app.project.layers[0].keys.get_mut(&0).unwrap());
+    d.raster = Some(std::sync::Arc::new(r));
+    assert!(again(&mut app), "un cambio solo de píxeles se copia");
+    std::fs::remove_file(&copy).unwrap();
+    app.now += 1000.0;
+    app.autosave();
+    while app.safety.busy() {
+        std::thread::yield_now();
+    }
+    assert!(copy.exists(), "si la copia desaparece, se vuelve a hacer");
+}

@@ -1,8 +1,9 @@
 //! Capas de mapa de bits: píxeles RGBA (premultiplicados) de un dibujo, guardados como PNG dentro del `.ltoon`.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::sync::atomic::{AtomicU64, Ordering};
-use tiny_skia::{IntSize, Pixmap};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::OnceLock;
+use tiny_skia::{IntSize, Pixmap, PixmapRef};
 
 static NEXT_VER: AtomicU64 = AtomicU64::new(1);
 
@@ -13,15 +14,50 @@ fn next_ver() -> u64 {
 /// Lado máximo de un mapa de bits (el de la escena).
 const MAX_SIDE: u32 = 8192;
 
+/// Memoria que pueden ocupar entre todos los PNG ya codificados. Un dibujo de 1920x1080 muy pintado ocupa unos 0,6 MB
+/// comprimido (8 MB en píxeles), así que caben más de 500. Lo que no entra se codifica de nuevo cada vez.
+const PNG_CACHE_MAX: usize = 384 << 20;
+static PNG_CACHE_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// El PNG de la versión actual de un mapa de bits, para no volver a codificar lo que no cambió.
+#[derive(Default)]
+struct PngCache(OnceLock<Box<[u8]>>);
+
+impl PngCache {
+    /// Guarda el PNG si entra en el tope común.
+    fn store(&self, png: Vec<u8>, max: usize) {
+        let len = png.len();
+        if PNG_CACHE_BYTES.fetch_add(len, Ordering::Relaxed) + len > max || self.0.set(png.into_boxed_slice()).is_err() {
+            PNG_CACHE_BYTES.fetch_sub(len, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Una copia de un mapa de bits es para editarla: empieza sin PNG.
+impl Clone for PngCache {
+    fn clone(&self) -> Self {
+        PngCache::default()
+    }
+}
+
+impl Drop for PngCache {
+    fn drop(&mut self) {
+        if let Some(png) = self.0.get() {
+            PNG_CACHE_BYTES.fetch_sub(png.len(), Ordering::Relaxed);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Raster {
     pub w: u32,
     pub h: u32,
-    /// RGBA premultiplicado, `w * h * 4` bytes.
-    pub data: Vec<u8>,
+    /// RGBA premultiplicado, `w * h * 4` bytes. Privado: todo cambio tiene que renovar `ver` y vaciar `png`.
+    data: Vec<u8>,
     /// Cambia con cada edición: sirve para saber cuándo hay que volver a subir la textura.
     pub ver: u64,
     inked: bool,
+    png: PngCache,
 }
 
 impl std::fmt::Debug for Raster {
@@ -34,14 +70,36 @@ impl Raster {
     /// Mapa de bits transparente del tamaño de la escena.
     pub fn new(w: u32, h: u32) -> Self {
         let (w, h) = (w.clamp(1, MAX_SIDE), h.clamp(1, MAX_SIDE));
-        Raster { w, h, data: vec![0; (w * h * 4) as usize], ver: next_ver(), inked: false }
+        Raster { w, h, data: vec![0; (w * h * 4) as usize], ver: next_ver(), inked: false, png: PngCache::default() }
     }
 
     pub(crate) fn from_pixmap(pm: Pixmap) -> Self {
         let (w, h) = (pm.width(), pm.height());
         let data = pm.take();
         let inked = data.chunks_exact(4).any(|p| p[3] != 0);
-        Raster { w, h, data, ver: next_ver(), inked }
+        Raster { w, h, data, ver: next_ver(), inked, png: PngCache::default() }
+    }
+
+    /// Los píxeles: RGBA premultiplicado.
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Los píxeles para escribir en ellos.
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        self.touch();
+        &mut self.data
+    }
+
+    /// Bytes que ocupa en memoria.
+    pub fn memory(&self) -> usize {
+        self.data.len() + self.png.0.get().map_or(0, |png| png.len())
+    }
+
+    /// Los píxeles cambiaron: versión nueva y el PNG anterior ya no sirve.
+    fn touch(&mut self) {
+        self.ver = next_ver();
+        self.png = PngCache::default();
     }
 
     /// `true` si no tiene ningún píxel visible.
@@ -60,7 +118,7 @@ impl Raster {
             self.data = vec![0; (self.w * self.h * 4) as usize];
         }
         self.inked = self.data.chunks_exact(4).any(|p| p[3] != 0);
-        self.ver = next_ver();
+        self.touch();
     }
 
     /// Compone `src` (RGBA premultiplicado, mismo tamaño) sobre este mapa con la opacidad dada,
@@ -99,7 +157,7 @@ impl Raster {
             }
         }
         self.inked = self.inked || self.data.chunks_exact(4).any(|p| p[3] != 0);
-        self.ver = next_ver();
+        self.touch();
     }
 
     /// Color (sin premultiplicar) del píxel en el punto de la escena, si no es transparente.
@@ -124,6 +182,35 @@ impl Raster {
 
 // ---------- Guardado: PNG en base64 ----------
 
+thread_local! {
+    static BY_VERSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CHECKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Activa un modo de este hilo mientras corre `f` (se restablece aunque `f` falle).
+fn with_flag<T>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> T) -> T {
+    struct Restore(&'static std::thread::LocalKey<std::cell::Cell<bool>>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    let _restore = Restore(flag, flag.replace(true));
+    f()
+}
+
+/// Mientras corre `f`, en este hilo los mapas de bits se serializan como su número de versión en vez de como PNG: sirve
+/// para saber si un proyecto cambió sin pagar la codificación. Lo que sale así no es un archivo de proyecto.
+pub(crate) fn by_version<T>(f: impl FnOnce() -> T) -> T {
+    with_flag(&BY_VERSION, f)
+}
+
+/// Mientras corre `f`, en este hilo leer un mapa de bits comprueba que su PNG esté entero sin descomprimirlo, y devuelve
+/// uno vacío de 1x1: sirve para validar un proyecto recién escrito sin volver a tener todos sus píxeles en memoria.
+pub(crate) fn checking<T>(f: impl FnOnce() -> T) -> T {
+    with_flag(&CHECKING, f)
+}
+
 #[derive(Serialize, Deserialize)]
 struct RasterFile {
     w: u32,
@@ -133,10 +220,20 @@ struct RasterFile {
 
 impl Serialize for Raster {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let size = IntSize::from_wh(self.w, self.h).ok_or_else(|| serde::ser::Error::custom("tamaño de mapa de bits no válido"))?;
-        let pm = Pixmap::from_vec(self.data.clone(), size).ok_or_else(|| serde::ser::Error::custom("datos de mapa de bits incorrectos"))?;
-        let png = pm.encode_png().map_err(|e| serde::ser::Error::custom(e.to_string()))?;
-        RasterFile { w: self.w, h: self.h, png: base64_encode(&png) }.serialize(s)
+        if BY_VERSION.get() {
+            return s.serialize_u64(self.ver);
+        }
+        let fresh;
+        let png: &[u8] = match self.png.0.get() {
+            Some(png) => png,
+            None => {
+                let pm = PixmapRef::from_bytes(&self.data, self.w, self.h).ok_or_else(|| serde::ser::Error::custom("datos de mapa de bits incorrectos"))?;
+                fresh = pm.to_owned().encode_png().map_err(|e| serde::ser::Error::custom(e.to_string()))?;
+                self.png.store(fresh.clone(), PNG_CACHE_MAX);
+                &fresh
+            }
+        };
+        RasterFile { w: self.w, h: self.h, png: base64_encode(png) }.serialize(s)
     }
 }
 
@@ -144,12 +241,50 @@ impl<'de> Deserialize<'de> for Raster {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let f = RasterFile::deserialize(d)?;
         let bytes = base64_decode(&f.png).ok_or_else(|| serde::de::Error::custom("mapa de bits dañado (base64)"))?;
+        if CHECKING.get() {
+            if !png_is_whole(&bytes, f.w, f.h) {
+                return Err(serde::de::Error::custom("mapa de bits dañado (PNG)"));
+            }
+            return Ok(Raster::new(1, 1));
+        }
         let pm = Pixmap::decode_png(&bytes).map_err(|e| serde::de::Error::custom(format!("mapa de bits dañado (PNG): {e}")))?;
         if pm.width() > MAX_SIDE || pm.height() > MAX_SIDE {
             return Err(serde::de::Error::custom("mapa de bits demasiado grande"));
         }
-        Ok(Raster::from_pixmap(pm))
+        let raster = Raster::from_pixmap(pm);
+        // Los bytes del archivo valen como PNG ya codificado, si pasan la misma comprobación que se hace al guardar.
+        if png_is_whole(&bytes, raster.w, raster.h) {
+            raster.png.store(bytes, PNG_CACHE_MAX);
+        }
+        Ok(raster)
     }
+}
+
+/// ¿Es un PNG entero de `w` x `h`? Recorre los bloques y comprueba la suma de control de cada uno, sin descomprimir.
+fn png_is_whole(png: &[u8], w: u32, h: u32) -> bool {
+    let Some(mut rest) = png.strip_prefix(b"\x89PNG\r\n\x1a\n") else { return false };
+    if w > MAX_SIDE || h > MAX_SIDE {
+        return false;
+    }
+    let (mut first, mut pixels) = (true, false);
+    while rest.len() >= 12 {
+        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        let Some(end) = len.checked_add(8).filter(|end| *end <= rest.len() - 4) else { return false };
+        let (kind, body) = (&rest[4..8], &rest[8..end]);
+        if crc32fast::hash(&rest[4..end]).to_be_bytes() != rest[end..end + 4] {
+            return false;
+        }
+        if first && (kind != b"IHDR" || body.len() != 13 || body[..4] != w.to_be_bytes() || body[4..8] != h.to_be_bytes()) {
+            return false;
+        }
+        first = false;
+        pixels |= kind == b"IDAT";
+        rest = &rest[end + 4..];
+        if kind == b"IEND" {
+            return pixels && rest.is_empty();
+        }
+    }
+    false
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -271,5 +406,32 @@ mod tests {
         assert_eq!(back.data, r.data);
         assert_eq!(back.pick([3.0, 3.0]), Some([200, 40, 20, 255]));
         assert_eq!(back.pick([99.0, 3.0]), None);
+    }
+
+    #[test]
+    fn the_encoded_png_is_reused_until_the_pixels_change() {
+        let mut r = Raster::new(32, 16);
+        r.edit(|pm| pm.fill(tiny_skia::Color::from_rgba8(200, 40, 20, 128)));
+        let first = serde_json::to_string(&r).unwrap();
+        let png = r.png.0.get().expect("queda guardado").as_ptr();
+        assert_eq!(serde_json::to_string(&r).unwrap(), first);
+        assert_eq!(r.png.0.get().unwrap().as_ptr(), png, "no se codifica otra vez");
+        assert!(r.clone().png.0.get().is_none(), "la copia se va a editar");
+        r.edit(|pm| pm.fill(tiny_skia::Color::BLACK));
+        assert!(r.png.0.get().is_none());
+        assert_ne!(serde_json::to_string(&r).unwrap(), first);
+        r.composite_over(&Raster::new(32, 16), [0, 0, 32, 16], 1.0);
+        assert!(r.png.0.get().is_none(), "componer también cambia los píxeles");
+        // Al abrir, los bytes del archivo se aprovechan y al guardar sale lo mismo.
+        let back: Raster = serde_json::from_str(&first).unwrap();
+        assert!(back.png.0.get().is_some());
+        assert_eq!(serde_json::to_string(&back).unwrap(), first);
+    }
+
+    #[test]
+    fn the_png_cache_respects_its_cap() {
+        let cache = PngCache::default();
+        cache.store(vec![0; 100], 0);
+        assert!(cache.0.get().is_none(), "lo que no entra no se guarda");
     }
 }

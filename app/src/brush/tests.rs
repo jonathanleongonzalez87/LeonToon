@@ -7,12 +7,12 @@ fn spec(size: f32, params: BrushParams) -> BrushSpec {
 }
 
 fn alpha_at(r: &Raster, x: u32, y: u32) -> u8 {
-    r.data[((y * r.w + x) * 4 + 3) as usize]
+    r.data()[((y * r.w + x) * 4 + 3) as usize]
 }
 
 fn rgb_at(r: &Raster, x: u32, y: u32) -> [u8; 3] {
     let i = ((y * r.w + x) * 4) as usize;
-    [r.data[i], r.data[i + 1], r.data[i + 2]]
+    [r.data()[i], r.data()[i + 1], r.data()[i + 2]]
 }
 
 /// Filas con algo de pintura, de arriba abajo: (primera, última).
@@ -30,7 +30,7 @@ fn cols(r: &Raster) -> (u32, u32) {
 }
 
 fn ink(r: &Raster) -> u64 {
-    r.data.chunks_exact(4).map(|p| p[3] as u64).sum()
+    r.data().chunks_exact(4).map(|p| p[3] as u64).sum()
 }
 
 fn line(ls: &mut LiveStroke, pressure: f32) {
@@ -179,7 +179,7 @@ fn tilt_control_has_no_effect_without_a_device() {
     let mut b = LiveStroke::new(200, 100, spec(40.0, BrushParams::default()));
     line(&mut a, 0.2);
     line(&mut b, 0.2);
-    assert_eq!(a.buf.data, b.buf.data);
+    assert_eq!(a.buf.data(), b.buf.data());
     // Con inclinación real (lápiz casi tumbado) el tamaño baja.
     let mut c = LiveStroke::new(200, 100, spec(40.0, params));
     for i in 0..=40 {
@@ -195,7 +195,7 @@ fn jitter_varies_marks_but_repeats_with_the_same_seed() {
     let run = |seed: u64| {
         let mut ls = LiveStroke::new(200, 100, BrushSpec { seed, ..spec(30.0, wild) });
         line(&mut ls, 1.0);
-        ls.buf.data
+        ls.buf.data().to_vec()
     };
     assert_eq!(run(5), run(5));
     assert_ne!(run(5), run(6));
@@ -203,7 +203,7 @@ fn jitter_varies_marks_but_repeats_with_the_same_seed() {
     let calm = |seed: u64| {
         let mut ls = LiveStroke::new(200, 100, BrushSpec { seed, ..spec(30.0, BrushParams::default()) });
         line(&mut ls, 1.0);
-        ls.buf.data
+        ls.buf.data().to_vec()
     };
     assert_eq!(calm(1), calm(99));
 }
@@ -307,7 +307,7 @@ fn texture_depth_modes_and_behavior() {
     }
     assert!(hi > lo + 80, "variación {lo}..{hi}");
     // Con profundidad 0 no hay efecto.
-    assert_eq!(paint(BrushParams { texture_depth: 0.0, ..tex }, [60.0, 60.0]).data, plain.data);
+    assert_eq!(paint(BrushParams { texture_depth: 0.0, ..tex }, [60.0, 60.0]).data(), plain.data());
     // Restar deja huecos (alfa 0) donde la textura es oscura; multiplicar no llega a 0 en el centro de un mosaico claro.
     let sub = paint(BrushParams { texture_mode: TexMode::Subtract, ..tex }, [60.0, 60.0]);
     assert!(ink(&sub) < ink(&plain));
@@ -344,7 +344,7 @@ fn image_textures_and_tips_use_the_loaded_gray_image() {
     plain.push([40.0, 40.0]);
     let mut none = LiveStroke::new(80, 80, spec(50.0, BrushParams { texture: TexKind::None, ..params }));
     none.push([40.0, 40.0]);
-    assert_eq!(plain.buf.data, none.buf.data);
+    assert_eq!(plain.buf.data(), none.buf.data());
     assert!(ink(&ls.buf) < ink(&plain.buf));
 
     // Punta de imagen: un cuadrado lleno pinta las esquinas que una punta redonda deja vacías.
@@ -367,7 +367,7 @@ fn image_textures_and_tips_use_the_loaded_gray_image() {
         r.push([50.0, 50.0]);
         r.buf
     };
-    assert_eq!(ignored.data, round.data);
+    assert_eq!(ignored.data(), round.data());
 }
 
 #[test]
@@ -423,7 +423,7 @@ fn dual_brush_cuts_the_primary_tip() {
     let many = paint(BrushParams { dual: true, dual_size: 0.2, dual_count: 40, ..Default::default() });
     assert!(ink(&many) > ink(&dual));
     // Repetible con la misma semilla.
-    assert_eq!(paint(BrushParams { dual: true, ..Default::default() }).data, paint(BrushParams { dual: true, ..Default::default() }).data);
+    assert_eq!(paint(BrushParams { dual: true, ..Default::default() }).data(), paint(BrushParams { dual: true, ..Default::default() }).data());
 }
 
 #[test]

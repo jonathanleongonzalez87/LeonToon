@@ -95,6 +95,24 @@ pub fn install_panic_hook() {
     }));
 }
 
+/// Huella de un contenido del proyecto.
+type Print = [u8; 32];
+
+/// Huella de lo que se guardaría, sin codificar los mapas de bits: de ellos basta la versión, que cambia con cada edición.
+fn fingerprint(p: &Project) -> Option<Print> {
+    use sha2::Digest;
+    let root;
+    let p = if p.in_comp() {
+        root = p.root_clone();
+        &root
+    } else {
+        p
+    };
+    let mut hash = std::io::BufWriter::new(sha2::Sha256::new());
+    crate::raster::by_version(|| serde_json::to_writer(&mut hash, p)).ok()?;
+    Some(hash.into_inner().ok()?.finalize().into())
+}
+
 /// Escribe el proyecto de forma segura: archivo temporal, comprobación, copia de la
 /// versión anterior (.bak) y sustitución final. Si algo falla, el archivo anterior queda intacto.
 pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), String> {
@@ -118,12 +136,12 @@ pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), Strin
         f.write_all(&json).map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
     }
-    // Comprobar que lo escrito se puede volver a leer.
-    let back = std::fs::read(&tmp).map_err(|e| e.to_string())?;
-    if back != json || serde_json::from_slice::<Project>(&back).is_err() {
+    // Comprobar que lo escrito es lo que se quería y que se puede volver a leer.
+    if !same_bytes(&tmp, &json).map_err(|e| e.to_string())? || !opens(&json) {
         let _ = std::fs::remove_file(&tmp);
         return Err("el archivo escrito no se pudo comprobar (¿disco lleno?)".into());
     }
+    drop(json);
     if backup && path.exists() {
         if std::fs::read(path).is_ok_and(|b| serde_json::from_slice::<serde::de::IgnoredAny>(&b).is_ok()) {
             let _ = std::fs::copy(path, path.with_extension("ltoon.bak"));
@@ -141,6 +159,29 @@ pub fn write_project(p: &Project, path: &Path, backup: bool) -> Result<(), Strin
     Ok(())
 }
 
+/// ¿Tiene el archivo exactamente estos bytes? Se lee por partes.
+fn same_bytes(path: &Path, expected: &[u8]) -> std::io::Result<bool> {
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(path)?;
+    if f.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut buf = vec![0; 1 << 20];
+    for part in expected.chunks(buf.len()) {
+        f.read_exact(&mut buf[..part.len()])?;
+        if buf[..part.len()] != *part {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// ¿Se podrá abrir este contenido? Se lee el proyecto entero; de los mapas de bits se comprueba la integridad del PNG sin
+/// descomprimirlo.
+fn opens(json: &[u8]) -> bool {
+    crate::raster::checking(|| serde_json::from_slice::<Project>(json)).is_ok()
+}
+
 pub fn read_project(path: &Path) -> Result<Project, String> {
     let s = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut proj: Project = serde_json::from_slice(&s).map_err(|e| format!("el archivo no es un proyecto válido ({e})"))?;
@@ -149,8 +190,10 @@ pub fn read_project(path: &Path) -> Result<Project, String> {
 }
 
 pub(super) struct Safety {
-    /// Copia automática que se está escribiendo en segundo plano.
-    job: Option<JoinHandle<Result<(), String>>>,
+    /// Copia automática que se está escribiendo en segundo plano; al terminar dice la huella de lo que hay en el disco.
+    job: Option<JoinHandle<Result<Option<Print>, String>>>,
+    /// Huella de la última copia escrita: si el proyecto sigue igual, no se vuelve a escribir.
+    copied: Option<Print>,
     /// Había una copia automática de una sesión que no se cerró bien.
     pub offer_recovery: bool,
     /// Esa copia; se sigue ofreciendo en Archivo > Recuperar aunque se deje para más tarde.
@@ -170,7 +213,7 @@ pub(super) struct Safety {
 
 impl Safety {
     pub fn start(active: bool) -> Self {
-        let mut s = Safety { job: None, offer_recovery: false, crashed: None, damaged: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
+        let mut s = Safety { job: None, copied: None, offer_recovery: false, crashed: None, damaged: None, notice: None, crash: None, crash_saved: None, last_rescue: -1e9, dir: None, session: None };
         let active = active || std::env::var_os("LEONTOON_PRUEBA_FALLO").is_some();
         if !active {
             return s;
@@ -209,13 +252,21 @@ impl Safety {
     pub fn poll(&mut self) -> Option<Result<(), String>> {
         if self.job.as_ref().map_or(false, |j| j.is_finished()) {
             let j = self.job.take()?;
-            return Some(j.join().unwrap_or_else(|_| Err("fallo interno al escribir".into())));
+            let done = j.join().unwrap_or_else(|_| Err("fallo interno al escribir".into()));
+            return Some(done.map(|print| self.copied = print));
         }
         None
     }
 
     pub fn spawn(&mut self, project: Project, path: PathBuf) {
-        self.job = Some(std::thread::spawn(move || write_project(&project, &path, false)));
+        let copied = self.copied;
+        self.job = Some(std::thread::spawn(move || {
+            let print = fingerprint(&project);
+            if print.is_some() && print == copied && path.exists() {
+                return Ok(print);
+            }
+            write_project(&project, &path, false).map(|()| print)
+        }));
     }
 
     pub fn finish(&mut self) {
@@ -405,6 +456,31 @@ mod tests {
         std::fs::write(dir.join("roto.ltoon"), b"{ esto no es un proyecto").unwrap();
         assert!(read_project(&dir.join("roto.ltoon")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_check_after_saving_rejects_a_damaged_bitmap() {
+        let mut p = Project::blank(64, 36, 24, 4);
+        let mut r = crate::raster::Raster::new(64, 36);
+        r.edit(|pm| pm.fill(tiny_skia::Color::from_rgba8(10, 120, 200, 255)));
+        p.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
+        let good = serde_json::to_string(&p).unwrap();
+        assert!(opens(good.as_bytes()));
+        let start = good.find(r#""png":""#).unwrap() + 7;
+        let png = crate::raster::base64_decode(&good[start..start + good[start..].find('"').unwrap()]).unwrap();
+        let with = |bytes: &[u8]| good.replace(&crate::raster::base64_encode(&png), &crate::raster::base64_encode(bytes));
+        assert!(!opens(&good.as_bytes()[..good.len() / 2]), "cortado");
+        assert!(!opens(with(&png[..png.len() - 7]).as_bytes()), "PNG sin final");
+        for at in [1, 20, png.len() / 2, png.len() - 2] {
+            let mut bad = png.clone();
+            bad[at] ^= 0x40;
+            assert!(!opens(with(&bad).as_bytes()), "un bit cambiado en la posición {at}");
+        }
+        assert!(!opens(good.replace(r#""w":64,"h":36,"png""#, r#""w":65,"h":36,"png""#).as_bytes()), "otro tamaño");
+        assert!(!opens(good.replace(r#""fps":24"#, r#""fps":null"#).as_bytes()), "el resto del proyecto también se lee");
+        // Comprobar no deja el modo puesto: abrir trae los píxeles.
+        let back: Project = serde_json::from_str(&good).unwrap();
+        assert_eq!(back.layers[0].keys[&0].raster.as_ref().unwrap().data().len(), 64 * 36 * 4);
     }
 
     #[test]
