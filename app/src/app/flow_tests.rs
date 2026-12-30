@@ -1265,3 +1265,25 @@ fn several_storyboard_panels_move_duplicate_delete_and_change_together() {
     assert_eq!((p.storyboard[2].dur, p.storyboard[2].action.as_str(), names(&p).as_str()), (7.0, "corre", "zadfce"));
     assert_ne!(p.storyboard[1].dur, 7.0);
 }
+
+#[test]
+fn several_montage_layers_move_together_and_locked_ones_stay() {
+    let mut p = Project::blank(64, 36, 24, 48);
+    while p.layers.len() < 3 {
+        p.layers.push(p.layers[0].clone());
+    }
+    for (l, f) in p.layers.iter_mut().zip([4, 10, 20]) {
+        l.in_f = f;
+        l.keys.clear();
+        l.link = None;
+    }
+    let ins = |p: &Project| p.layers.iter().take(3).map(|l| l.in_f).collect::<Vec<_>>();
+    assert_eq!((p.shift_layers(&[0, 2], 5), ins(&p)), ((5, false), vec![9, 10, 25]));
+    // Hacia atrás frena la que primero llega al principio y las demás conservan su distancia.
+    let (d, _) = p.shift_layers(&[0, 2], -1000);
+    assert_eq!((ins(&p)[0] as i32, ins(&p)[2] as i32), (9 + d, 25 + d));
+    let before = ins(&p);
+    p.layers[1].locked = true;
+    assert_eq!(p.shift_layers(&[1, 2], 3), (3, true));
+    assert_eq!(ins(&p), vec![before[0], before[1], before[2] + 3]);
+}

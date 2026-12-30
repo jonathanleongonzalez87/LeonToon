@@ -2506,6 +2506,27 @@ impl Project {
         Some(self.layers[li].shift_time(d))
     }
 
+    /// Mueve juntas en el tiempo las capas `sel` (y sus parejas enlazadas): todas lo mismo, sin que ninguna pase del primer
+    /// cuadro. Las bloqueadas se quedan. Devuelve cuánto se movieron y si alguna se quedó por estar bloqueada.
+    pub fn shift_layers(&mut self, sel: &[usize], d: i32) -> (i32, bool) {
+        let mut set = std::collections::BTreeSet::new();
+        let mut skipped = false;
+        for &li in sel.iter().filter(|&&i| i < self.layers.len()) {
+            if self.layers[li].locked || self.link_blocked(li) {
+                skipped = true;
+                continue;
+            }
+            set.insert(li);
+            set.extend(self.linked(li));
+        }
+        let Some(room) = set.iter().map(|&i| self.layers[i].first_used_frame()).min() else { return (0, skipped) };
+        let d = d.max(-(room as i32));
+        for i in set {
+            self.layers[i].shift_time(d);
+        }
+        (d, skipped)
+    }
+
     /// Las huellas de video que usa el proyecto, en cualquiera de sus composiciones.
     pub fn video_keys(&self) -> std::collections::HashSet<String> {
         let comps = self.comps.iter().flat_map(|c| c.layers.iter());

@@ -584,7 +584,7 @@ impl LeonApp {
                     let col = if inf.label == 0 { c32(inf.kind.tint()) } else { c32(LABELS[(inf.label as usize).min(LABELS.len() - 1)]) };
                     let bar = Rect::from_min_max(Pos2::new(x0, y + 4.0), Pos2::new(x1, y + rh - 4.0));
                     painter.rect_filled(bar, 3.0, with_alpha(col, if inf.visible { 0.62 } else { 0.25 }));
-                    if li == self.cl {
+                    if li == self.cl || sel_set.contains(&li) {
                         painter.rect_stroke(bar, 3.0, stk(1.0, with_alpha(col, 0.95)), EStrokeKind::Inside);
                     }
                     // Capa de audio: la onda dentro de su barra.
@@ -637,6 +637,11 @@ impl LeonApp {
                         if let Some(p) = r_out.interact_pointer_pos() {
                             acts.push(Act::BarOut(li, frame_at(p).saturating_sub(1)));
                         }
+                    }
+                    // Clic en la barra: elige la capa; con Ctrl o Mayús, varias.
+                    if r_body.clicked() {
+                        let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+                        acts.push(Act::Click(li, ctrl, shift));
                     }
                     if r_body.dragged() {
                         let acc_id = ui.id().with(("mt_acc", li));
@@ -1296,7 +1301,13 @@ impl LeonApp {
             }
             Act::Split(li, f) => self.mt_split(f, Some(li)),
             Act::BarShift(li, d) => {
-                if self.project.shift_layer(li, d).is_none() {
+                // Arrastrar una de las elegidas las mueve a todas.
+                let sel = self.selected_layers();
+                if sel.len() > 1 && sel.contains(&li) {
+                    if self.project.shift_layers(&sel, d).1 {
+                        self.say("Las capas bloqueadas no se mueven");
+                    }
+                } else if self.project.shift_layer(li, d).is_none() {
                     self.say(LINK_LOCKED);
                 }
             }
