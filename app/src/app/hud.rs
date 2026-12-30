@@ -61,9 +61,9 @@ impl LeonApp {
             for (lbl, is3d) in [("2D", false), ("3D", true)] {
                 let on = self.view3d == is3d;
                 let b = egui::Button::new(RichText::new(lbl).size(12.0).color(if on { ACCENT_INK } else { MU }))
-                    .fill(if on { ACCENT } else { Color32::TRANSPARENT })
                     .corner_radius(10.0);
-                if ui.add(b).clicked() && !on {
+                let (fill, hover) = if on { (ACCENT, ACCENT2) } else { (Color32::TRANSPARENT, Color32::from_white_alpha(35)) };
+                if super::shell::hover_button(ui, b, fill, hover, Color32::TRANSPARENT).clicked() && !on {
                     self.toggle_view3d();
                 }
             }

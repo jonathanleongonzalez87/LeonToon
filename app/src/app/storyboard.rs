@@ -26,6 +26,14 @@ fn field_mut(p: &mut Panel, i: usize) -> &mut String {
     }
 }
 
+/// El número de un plano sobre su miniatura: con el cursor encima crece un 30 % desde su esquina.
+fn badge_paint(painter: &egui::Painter, badge: Rect, label: &str, size: f32, hovered: bool) {
+    let k = if hovered { 1.3 } else { 1.0 };
+    let badge = Rect::from_min_size(badge.min, badge.size() * k);
+    painter.rect_filled(badge, 3.0, if hovered { ACCENT2 } else { ACCENT });
+    painter.text(badge.center(), Align2::CENTER_CENTER, label, FontId::proportional(size * k), Color32::WHITE);
+}
+
 impl LeonApp {
     pub(super) fn storyboard_room(&mut self, ui: &mut egui::Ui) {
         self.sb_sel = self.sb_sel.min(self.project.storyboard.len().saturating_sub(1));
@@ -180,8 +188,7 @@ impl LeonApp {
                             let label = self.project.storyboard[i].label(i);
                             let badge = Rect::from_min_size(tr.min + Vec2::new(4.0, 4.0), Vec2::new((label.chars().count() as f32 * 6.5 + 10.0).max(22.0), 16.0));
                             let bresp = ui.interact(badge, ui.id().with(("sb_badge", i)), Sense::click_and_drag());
-                            ui.painter().rect_filled(badge, 3.0, if bresp.hovered() { ACCENT2 } else { ACCENT });
-                            ui.painter().text(badge.center(), Align2::CENTER_CENTER, label.clone(), FontId::proportional(11.0), Color32::WHITE);
+                            badge_paint(ui.painter(), badge, &label, 11.0, bresp.hovered());
                             if bresp.hovered() {
                                 bresp.clone().on_hover_text("Clic: abrir el plano · arrastrar: reordenar");
                             }
@@ -1010,8 +1017,7 @@ impl LeonApp {
                 painter.rect_stroke(tr, 1.0, stk(1.0, Color32::BLACK), EStrokeKind::Outside);
                 let label = self.project.storyboard[i].label(i);
                 let badge = Rect::from_min_size(tr.min + Vec2::new(2.0, 2.0), Vec2::new((label.chars().count() as f32 * 5.8 + 8.0).max(18.0), 13.0));
-                painter.rect_filled(badge, 3.0, ACCENT);
-                painter.text(badge.center(), Align2::CENTER_CENTER, label, FontId::proportional(10.0), Color32::WHITE);
+                badge_paint(&painter, badge, &label, 10.0, ui.rect_contains_pointer(badge));
                 painter.with_clip_rect(r.shrink(2.0)).text(Pos2::new(r.min.x + 6.0, r.max.y - 11.0), Align2::LEFT_CENTER, format!("{title} · {dur:.1} s"), FontId::proportional(11.0), TX);
                 painter.rect_stroke(r.shrink(1.0), 4.0, stk(2.0, if on { ACCENT } else { LINE }), EStrokeKind::Inside);
                 // Cuerpo del plano (clic elige y pone la cabeza, doble clic abre, arrastrar reordena) y borde derecho (duración).

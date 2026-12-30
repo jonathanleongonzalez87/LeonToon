@@ -104,6 +104,8 @@ pub(super) fn setup_style(ctx: &egui::Context) {
     v.widgets.hovered.fg_stroke = stk(1.5, Color32::WHITE);
     v.widgets.active.fg_stroke = stk(1.5, Color32::WHITE);
     v.widgets.noninteractive.bg_stroke = stk(1.0, Color32::from_black_alpha(110));
+    // Todo botón marca su borde con el cursor encima.
+    v.widgets.hovered.bg_stroke = stk(1.0, ACCENT2);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = egui::CornerRadius::same(4);
     }

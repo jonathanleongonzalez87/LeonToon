@@ -589,8 +589,9 @@ impl LeonApp {
             }
         } else {
             ui.add_enabled_ui(connected && ready && !busy, |ui| {
-                let shoot = egui::Button::new(RichText::new("● Capturar y avanzar (Intro / F5)").strong().color(Color32::WHITE)).fill(Color32::from_rgb(0xa8, 0x2a, 0x2a)).min_size(Vec2::new(210.0, 26.0));
-                if ui.add(shoot).on_hover_text("Guarda la foto al final de la secuencia y lleva el cabezal a ella").clicked() {
+                let shoot = egui::Button::new(RichText::new("● Capturar y avanzar (Intro / F5)").strong().color(Color32::WHITE)).min_size(Vec2::new(210.0, 26.0));
+                let red = Color32::from_rgb(0xa8, 0x2a, 0x2a);
+                if super::shell::hover_button(ui, shoot, red, Color32::from_rgb(0xc9, 0x3a, 0x3a), red).on_hover_text("Guarda la foto al final de la secuencia y lleva el cabezal a ella").clicked() {
                     self.cap_request(Want::Add);
                 }
                 if ui.button("Capturar y revisar").on_hover_text("Deja la foto pendiente para incorporarla, repetirla o descartarla").clicked() {
