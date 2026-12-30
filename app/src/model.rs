@@ -2706,6 +2706,22 @@ impl Project {
         }
     }
 
+    /// Para exportar un storyboard sin haber pulsado «Crear animatic»: si la línea de tiempo no tiene nada que ver (solo
+    /// audio o dibujos vacíos), monta los planos en esta copia; si no, saldría un video en blanco. Devuelve si lo hizo.
+    pub fn mount_storyboard_for_export(&mut self) -> bool {
+        let nothing_to_see = self.layers.iter().all(|l| match l.kind {
+            LayerKind::Audio | LayerKind::Camera | LayerKind::Null | LayerKind::Light | LayerKind::Collection | LayerKind::TimeCode => true,
+            LayerKind::Vector | LayerKind::Bitmap => l.keys.values().all(|d| d.is_empty()),
+            _ => false,
+        });
+        if self.storyboard.is_empty() || self.has_animatic() || !nothing_to_see {
+            return false;
+        }
+        let built = self.build_animatic();
+        self.length = self.length.max(built.length);
+        self.set_animatic(built).is_some()
+    }
+
     /// El proyecto tal como se guarda y se exporta: la composición principal, aunque se esté editando una precomposición.
     pub fn root_clone(&self) -> Project {
         let mut p = self.clone();

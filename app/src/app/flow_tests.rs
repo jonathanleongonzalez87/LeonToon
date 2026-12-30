@@ -530,7 +530,7 @@ fn the_ffmpeg_command_adds_the_audio_input_and_codec_only_when_there_is_audio() 
     assert_eq!(con.iter().filter(|a| *a == "-i").count(), 2, "imagen y audio como entradas");
     assert!(sin.windows(2).any(|w| w == ["-f", "rawvideo"]) && sin.windows(2).any(|w| w == ["-s", "64x36"]) && sin.windows(2).any(|w| w == ["-i", "-"]), "los fotogramas entran por la tubería");
     assert!(con.iter().any(|a| a.ends_with("mezcla.wav")));
-    assert!(con.windows(2).any(|w| w == ["-c:a", "aac"]) && con.iter().any(|a| a == "-shortest"));
+    assert!(con.windows(2).any(|w| w == ["-c:a", "aac"]) && !con.iter().any(|a| a == "-shortest"), "un audio más corto no recorta el video");
     assert_eq!(con.last().map(String::as_str), Some("out.mp4"), "el archivo de salida va al final");
     assert!(con.windows(2).any(|w| w == ["-threads", "4"]), "ffmpeg no usa todos los hilos");
 }
@@ -1206,4 +1206,37 @@ fn an_imported_video_is_exported_with_its_picture_and_sound() {
     assert_eq!(media::missing_in_export(&back, 20, 47, true).as_deref(), Some("toma (audio)"));
     assert!(crate::audio::collect(&back).is_empty(), "sin WAV no se usa el original en su lugar");
     finish(&dir);
+}
+#[test]
+fn exporting_a_storyboard_without_animatic_shows_its_panels() {
+    let sheet = |gray: u8| Arc::new(Drawing { strokes: vec![Stroke::shape(ShapeKind::Rect, [0.0, 0.0], [1280.0, 720.0], [0, 0, 0, 0], 1.0, Some([gray, gray, gray, 255]))], ..Default::default() });
+    let mut p = Project::blank(1280, 720, 24, 8);
+    p.layers = vec![Layer::new("vacía")];
+    p.storyboard = vec![crate::model::Panel::new(1), crate::model::Panel::new(2)];
+    for (i, g) in [100u8, 220].into_iter().enumerate() {
+        p.storyboard[i].dur = 1.0;
+        assert!(p.open_panel(i, 0, 0));
+        p.layers[0].keys.insert(0, sheet(g));
+        p.exit_comp().unwrap();
+    }
+    let gray = |p: &Project, f: u32| crate::render::render_frame(p, f, 0.25).unwrap().pixel(160, 90).unwrap().red();
+    let mut out = p.root_clone();
+    assert!(out.mount_storyboard_for_export());
+    assert_eq!((gray(&out, 0), gray(&out, 30), out.length), (100, 220, 48));
+    // Con algo dibujado en la línea de tiempo se exporta eso, sin taparlo con los planos.
+    p.layers[0].keys.insert(0, sheet(30));
+    assert!(!p.root_clone().mount_storyboard_for_export());
+}
+
+#[test]
+#[ignore = "comprobación a mano: LEONTOON_PROYECTO=<ruta.ltoon> LEONTOON_SALIDA=<carpeta>"]
+fn manual_check_of_a_real_storyboard_export() {
+    let (Ok(src), Ok(dir)) = (std::env::var("LEONTOON_PROYECTO"), std::env::var("LEONTOON_SALIDA")) else { return };
+    let mut p = read_project(Path::new(&src)).unwrap().root_clone();
+    let mounted = p.mount_storyboard_for_export();
+    eprintln!("montado={mounted} planos={} cuadros={}", p.storyboard.len(), p.length);
+    for i in 0..6 {
+        let f = p.length * (2 * i + 1) / 12;
+        crate::render::render_frame(&p, f, 0.25).unwrap().save_png(Path::new(&dir).join(format!("cuadro{i}.png"))).unwrap();
+    }
 }

@@ -677,7 +677,8 @@ pub fn video_command(ffmpeg: &Path, fps: u32, size: (u32, u32), audio: Option<&P
     }
     cmd.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
     if audio.is_some() {
-        cmd.args(["-c:a", "aac", "-b:a", "192k", "-shortest"]);
+        // Sin «-shortest»: la mezcla se corta a los 480 s y el video no debe cortarse con ella.
+        cmd.args(["-c:a", "aac", "-b:a", "192k"]);
     }
     // Con todos los hilos, ffmpeg llega a 930 MB a 1080p y deja el equipo sin responder; con 4 son unos 540 MB.
     cmd.args(["-threads", "4"]);

@@ -174,6 +174,9 @@ impl LeonApp {
             return;
         }
         let mut root = self.project.root_clone();
+        // Si se pedía hasta el final, «el final» incluye todos los planos que se monten.
+        let to_end = b.saturating_add(1) >= root.length;
+        let b = if root.mount_storyboard_for_export() && to_end { root.length - 1 } else { b };
         // Con fondo transparente no hay hoja a la que darle fibra ni luz.
         root.table = if transparent { None } else { self.table_look(&root) };
         let b = b.min(root.length.saturating_sub(1));
