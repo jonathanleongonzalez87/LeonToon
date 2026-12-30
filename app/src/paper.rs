@@ -104,8 +104,14 @@ pub const GRAIN_LAYERS: [GrainLayer; 3] = [
     GrainLayer { size: 1.311, angle: -21.0, offset: [0.83, 0.29], weight: 0.5 },
 ];
 
-/// Cuánto del grano se ve según el tamaño de un píxel de textura en pantalla: muy pequeño se funde (evita el moaré).
-pub fn grain_fade(texel_px: f32) -> f32 {
+/// Intensidad del grano (porcentaje de la fuerza del papel) que se puede elegir, y la de partida.
+pub const INTENSITY_MAX: f32 = 150.0;
+pub const INTENSITY_DEFAULT: f32 = 35.0;
+
+/// Cuánto del grano se ve según la vista o el tamaño de exportación (1 = 100 %): muy alejado se funde. La escala elegida
+/// por debajo del 100 % no cuenta: un grano más fino que un píxel se sigue viendo como textura, con el mismo contraste.
+pub fn grain_fade(view: f32, scale_pct: f32) -> f32 {
+    let texel_px = TEXEL * view * (scale_pct / 100.0).max(1.0);
     ((texel_px - 0.3) / 0.25).clamp(0.0, 1.0)
 }
 
@@ -432,11 +438,14 @@ mod tests {
 
     #[test]
     fn grain_fades_out_only_when_too_small_on_screen() {
-        assert_eq!(grain_fade(0.75), 1.0);
-        assert_eq!(grain_fade(0.2), 0.0);
-        let mid = grain_fade(0.4);
-        assert!(mid > 0.0 && mid < 1.0);
-        assert!(grain_fade(0.3) < grain_fade(0.45) && grain_fade(0.45) <= grain_fade(0.6));
+        // En todo el recorrido del deslizador, a la vista del 100 %, el grano se ve entero.
+        for s in [SCALE_MIN, 55.0, 70.0, 100.0, SCALE_MAX] {
+            assert_eq!(grain_fade(1.0, s), 1.0, "{s} %");
+        }
+        // Al alejar la vista sí se funde, y la escala fina no lo funde antes que la del 100 %.
+        assert_eq!(grain_fade(0.25, 100.0), 0.0);
+        let mid = grain_fade(0.55, 100.0);
+        assert!(mid > 0.0 && mid < 1.0 && grain_fade(0.55, SCALE_MIN) == mid);
     }
 
     #[test]

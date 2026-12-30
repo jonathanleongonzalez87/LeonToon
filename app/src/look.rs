@@ -68,9 +68,9 @@ impl TableLook {
 
     /// El grano del papel sobre toda la hoja: las mismas tres capas, giros y desplazamientos que en el visor.
     pub fn grain_over(&self, pm: &mut Pixmap, scale: f32, variant: usize) {
-        // Tamaño de un píxel de la textura al 100 %. Al reducir se funde como en el visor alejado, para que no haga moaré.
+        // Tamaño de un píxel de la textura al 100 %. Al exportar en pequeño se funde como en el visor alejado.
         let texel = paper::TEXEL * (self.paper_scale / 100.0);
-        let fade = paper::grain_fade(texel * scale.min(1.0));
+        let fade = paper::grain_fade(scale.min(1.0), self.paper_scale);
         if fade <= 0.0 {
             return;
         }

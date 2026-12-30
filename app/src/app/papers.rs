@@ -50,13 +50,18 @@ impl LeonApp {
         self.paper_tex.insert(g, ctx.load_texture(format!("grano_{g:?}_{}", self.paper_seed), img, grain_options()));
     }
 
+    /// Opacidad del grano de ese papel con la luz y la intensidad elegidas (mesa y exportación).
+    fn grain_strength(&self, p: &Paper) -> f32 {
+        p.grain_alpha(self.light_amt / 100.0) * (self.paper_intensity / 100.0)
+    }
+
     /// Los valores de la mesa para exportar `root`, si tiene marcado «Con el look de la mesa».
     pub(super) fn table_look(&self, root: &Project) -> Option<std::sync::Arc<TableLook>> {
         let p = paper::for_background(root.background).filter(|_| root.look_on())?;
         let light = self.light_amt / 100.0;
         // El mismo color y fuerza con que `paint_scene` pone la luz sobre la hoja.
         let glow = super::with_alpha(super::canvas::light_color(self.light_temp), light * 0.45);
-        Some(std::sync::Arc::new(TableLook::new(p.grain, self.paper_seed, p.grain_alpha(light), self.paper_scale, glow.to_array(), root.vary_on())))
+        Some(std::sync::Arc::new(TableLook::new(p.grain, self.paper_seed, self.grain_strength(p), self.paper_scale, glow.to_array(), root.vary_on())))
     }
 
     /// Prepara las demás variantes del grano en otro hilo (cada una tarda decenas de ms) y sube las que van llegando.
@@ -110,12 +115,12 @@ impl LeonApp {
             }
         }
         let texel = paper::TEXEL * z * (self.paper_scale / 100.0);
-        let fade = paper::grain_fade(texel);
+        let fade = paper::grain_fade(z, self.paper_scale);
         if fade <= 0.0 {
             return;
         }
         let tile_px = (TILE as f32 * texel).min(8192.0);
-        let base = p.grain_alpha(self.light_amt / 100.0) * fade * 1.25 / paper::layers_norm();
+        let base = self.grain_strength(p) * fade * 1.25 / paper::layers_norm();
         for l in &GRAIN_LAYERS {
             grain_quad(painter, tex.id(), cam, tile_px, l, base * l.weight);
         }
@@ -170,6 +175,9 @@ impl LeonApp {
         egui::Grid::new("paper_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(RichText::new("Escala del grano").color(MU));
             ui.add(egui::Slider::new(&mut self.paper_scale, paper::SCALE_MIN..=paper::SCALE_MAX).logarithmic(true).max_decimals(0).suffix(" %"));
+            ui.end_row();
+            ui.label(RichText::new("Intensidad del grano").color(MU));
+            ui.add(egui::Slider::new(&mut self.paper_intensity, 0.0..=paper::INTENSITY_MAX).max_decimals(0).suffix(" %"));
             ui.end_row();
         });
         ui.horizontal(|ui| {

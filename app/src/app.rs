@@ -341,8 +341,9 @@ pub struct LeonApp {
     /// Curva de la Pluma en curso y nodo elegido al editar una curva.
     /// Texturas de grano de los papeles de estudio (se suben una vez).
     paper_tex: std::collections::HashMap<crate::paper::Grain, egui::TextureHandle>,
-    /// Escala del grano (porcentaje) y semilla de su variante.
+    /// Escala e intensidad del grano (porcentajes) y semilla de su variante.
     paper_scale: f32,
+    paper_intensity: f32,
     paper_seed: u32,
     paper_vars: Option<papers::PaperVars>,
     /// Variantes del papel de cada fotograma, para no contarlas en cada repintado.
@@ -829,6 +830,7 @@ impl LeonApp {
             sm_tex: Default::default(),
             sm_failed: Default::default(),
             paper_scale: crate::paper::SCALE_DEFAULT,
+            paper_intensity: crate::paper::INTENSITY_DEFAULT,
             paper_seed: std::env::var("LEONTOON_SEMILLA").ok().and_then(|v| v.parse().ok()).unwrap_or(1),
             pen_path: None,
             sel_node: None,
