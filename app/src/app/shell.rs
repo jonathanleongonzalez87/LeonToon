@@ -6,14 +6,34 @@ use super::*;
 
 /// Botón con el estilo del prototipo: gris, y naranja con letra oscura cuando está activo.
 pub(super) fn pill(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
-    let fill = if on { ACCENT } else { BG4 };
+    let (fill, hover) = if on { (ACCENT, ACCENT2) } else { (BG4, BG_HOVER) };
     let col = if on { ACCENT_INK } else { TX };
-    ui.add(
-        egui::Button::new(RichText::new(text).color(col).size(12.0))
-            .fill(fill)
-            .stroke(stk(1.0, if on { ACCENT } else { LINE_STRONG }))
-            .corner_radius(4.0),
-    )
+    let edge = if on { ACCENT } else { LINE_STRONG };
+    let button = egui::Button::new(RichText::new(text).color(col).size(12.0)).corner_radius(4.0);
+    hover_button(ui, button, fill, hover, edge)
+}
+
+/// Fondo de un botón con el cursor encima.
+const BG_HOVER: Color32 = Color32::from_rgb(0x5a, 0x55, 0x50);
+
+/// Añade un botón de colores propios que sí reacciona al cursor: `Button::fill` y `Button::stroke` dejan el mismo color
+/// en todos los estados, así que los colores se ponen en el estilo y se restauran después.
+pub(super) fn hover_button(ui: &mut egui::Ui, button: egui::Button<'_>, fill: Color32, hover: Color32, edge: Color32) -> egui::Response {
+    let old = ui.visuals().widgets.clone();
+    let w = &mut ui.visuals_mut().widgets;
+    for state in [&mut w.noninteractive, &mut w.inactive] {
+        state.weak_bg_fill = fill;
+        state.bg_stroke = stk(1.0, edge);
+    }
+    for state in [&mut w.hovered, &mut w.active] {
+        state.weak_bg_fill = hover;
+        state.bg_stroke = stk(1.0, ACCENT2);
+    }
+    // Borde blanco: el botón elegido con Tab (o que se está pulsando) se distingue también si ya era naranja.
+    w.active.bg_stroke = stk(2.0, Color32::WHITE);
+    let resp = ui.add(button);
+    ui.visuals_mut().widgets = old;
+    resp
 }
 
 /// Cabecera de área (28 px, gris más claro), con título.

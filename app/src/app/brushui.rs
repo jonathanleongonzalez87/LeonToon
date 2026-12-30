@@ -189,7 +189,7 @@ impl LeonApp {
         let total = lib.presets.len();
         let mut close = false;
         let mut bring: Option<Option<String>> = None;
-        dialogui::window(ctx, "Biblioteca de pinceles", None, |w| w, |ui| {
+        dialogui::window(ctx, "Biblioteca de pinceles", None, |ui| {
             ui.set_width(400.0);
             ui.label(RichText::new(format!("Tu biblioteca guarda {total} pinceles en este equipo. Los pinceles que guardas o importas se copian aquí; un proyecto solo lleva los que le traes, para no crecer de más.")).size(11.5).color(MU));
             ui.add_space(4.0);

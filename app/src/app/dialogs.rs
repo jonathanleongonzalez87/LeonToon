@@ -67,7 +67,7 @@ impl LeonApp {
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
         let Some(p) = self.pending.clone() else { return };
         let mut close = false;
-        dialogui::window(ctx, "Cambios sin guardar", None, |w| w, |ui| {
+        dialogui::window(ctx, "Cambios sin guardar", None, |ui| {
                 ui.label("Tu proyecto tiene cambios que no se han guardado.");
                 ui.label("¿Quieres guardarlos antes de continuar?");
                 ui.add_space(8.0);
@@ -105,7 +105,7 @@ impl LeonApp {
         let mut open = true;
         let mut create = false;
         let mut cancel = false;
-        dialogui::window(ctx, "Nuevo proyecto", Some(&mut open), |w| w, |ui| {
+        dialogui::window(ctx, "Nuevo proyecto", Some(&mut open), |ui| {
                 ui.label("Elige un formato:");
                 ui.horizontal_wrapped(|ui| {
                     for (name, w, h) in [
@@ -174,7 +174,8 @@ impl LeonApp {
             return;
         }
         let mut open = true;
-        dialogui::window(ctx, "Guía rápida", Some(&mut open), |w| w.resizable(true).default_width(480.0), |ui| {
+        dialogui::window(ctx, "Guía rápida", Some(&mut open), |ui| {
+                ui.set_width(480.0);
                 egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                     ui.heading("Tu primera animación en 5 pasos");
                     let steps = [
@@ -242,7 +243,7 @@ impl LeonApp {
             return;
         }
         let mut open = true;
-        dialogui::window(ctx, "Acerca de LeonToon", Some(&mut open), |w| w, |ui| {
+        dialogui::window(ctx, "Acerca de LeonToon", Some(&mut open), |ui| {
                 ui.heading(RichText::new("LeonToon").color(ACCENT));
                 ui.label("Estudio de animación 2D cuadro a cuadro.");
                 ui.label(format!("Versión {}", env!("CARGO_PKG_VERSION")));

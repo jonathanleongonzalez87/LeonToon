@@ -677,9 +677,9 @@ impl LeonApp {
             for (name, id) in views {
                 let on = self.v3 == id;
                 let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { ACCENT_INK } else { MU }))
-                    .fill(if on { ACCENT } else { Color32::TRANSPARENT })
                     .corner_radius(10.0);
-                if ui.add(b).clicked() {
+                let (fill, hover) = if on { (ACCENT, ACCENT2) } else { (Color32::TRANSPARENT, Color32::from_white_alpha(35)) };
+                if super::shell::hover_button(ui, b, fill, hover, Color32::TRANSPARENT).clicked() {
                     set = Some(id);
                 }
             }

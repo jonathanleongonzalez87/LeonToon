@@ -933,6 +933,10 @@ impl LeonApp {
     }
 
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // Con un diálogo abierto no hay atajos ni se sueltan archivos: el teclado es suyo.
+        if ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
         // Mientras se importa un video no se cambia nada: las capas van donde se empezó.
         if self.video.importing() {
             return;
