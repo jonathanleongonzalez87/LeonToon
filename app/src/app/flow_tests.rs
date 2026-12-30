@@ -532,6 +532,7 @@ fn the_ffmpeg_command_adds_the_audio_input_and_codec_only_when_there_is_audio() 
     assert!(con.iter().any(|a| a.ends_with("mezcla.wav")));
     assert!(con.windows(2).any(|w| w == ["-c:a", "aac"]) && con.iter().any(|a| a == "-shortest"));
     assert_eq!(con.last().map(String::as_str), Some("out.mp4"), "el archivo de salida va al final");
+    assert!(con.windows(2).any(|w| w == ["-threads", "4"]), "ffmpeg no usa todos los hilos");
 }
 
 #[test]

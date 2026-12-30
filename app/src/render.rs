@@ -558,6 +558,10 @@ pub fn export_sprite_sheet(
     if (cw as u64 * cols as u64) > 16384 || (ch as u64 * rows as u64) > 16384 {
         return Err("La hoja sería demasiado grande: baja la escala o el rango".into());
     }
+    // La hoja entera vive en memoria: 64 Mpx son 256 MB (unos 30 fotogramas 1080p al 100 %).
+    if (cw as u64 * cols as u64) * (ch as u64 * rows as u64) > 64 << 20 {
+        return Err("La hoja sería demasiado grande: baja la escala o el rango".into());
+    }
     let mut sheet = Pixmap::new(cw * cols, ch * rows).ok_or("No se pudo crear la imagen")?;
     let mut frames = Vec::new();
     if let Some(pr) = progress {
@@ -675,6 +679,8 @@ pub fn video_command(ffmpeg: &Path, fps: u32, size: (u32, u32), audio: Option<&P
     if audio.is_some() {
         cmd.args(["-c:a", "aac", "-b:a", "192k", "-shortest"]);
     }
+    // Con todos los hilos, ffmpeg llega a 930 MB a 1080p y deja el equipo sin responder; con 4 son unos 540 MB.
+    cmd.args(["-threads", "4"]);
     cmd.arg(out);
     cmd
 }
@@ -709,7 +715,7 @@ fn encode_video(p: &Project, ffmpeg: &Path, out: &Path, a: u32, b: u32, scale: f
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // sin ventana de consola
+        cmd.creation_flags(crate::media::FFMPEG_FLAGS);
     }
     let mut child = cmd.spawn().map_err(|e| format!("No se pudo iniciar ffmpeg: {e}"))?;
     let (Some(mut stdin), Some(mut stderr)) = (child.stdin.take(), child.stderr.take()) else { return Err("No se pudo hablar con ffmpeg".into()) };

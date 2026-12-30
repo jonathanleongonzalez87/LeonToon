@@ -15,8 +15,8 @@ fn next_ver() -> u64 {
 const MAX_SIDE: u32 = 8192;
 
 /// Memoria que pueden ocupar entre todos los PNG ya codificados. Un dibujo de 1920x1080 muy pintado ocupa unos 0,6 MB
-/// comprimido (8 MB en píxeles), así que caben más de 500. Lo que no entra se codifica de nuevo cada vez.
-const PNG_CACHE_MAX: usize = 384 << 20;
+/// comprimido (8 MB en píxeles), así que caben unos 300. Lo que no entra se codifica de nuevo cada vez.
+const PNG_CACHE_MAX: usize = 192 << 20;
 static PNG_CACHE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// El PNG de la versión actual de un mapa de bits, para no volver a codificar lo que no cambió.
