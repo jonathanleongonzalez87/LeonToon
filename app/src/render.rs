@@ -735,7 +735,7 @@ fn encode_video(p: &Project, ffmpeg: &Path, out: &Path, a: u32, b: u32, scale: f
     if let Some(pr) = progress {
         pr.set_phase("Dibujando y codificando el vídeo");
     }
-    let mut drawn = || -> Result<(), String> {
+    let drawn = || -> Result<(), String> {
         for (n, f) in (a..=b).enumerate() {
             step(progress, n as u32, total, 0.0, 0.9)?;
             let mut data = render_frame_opts(p, f, scale, false).ok_or("No se pudo crear la imagen")?.take();
