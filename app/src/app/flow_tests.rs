@@ -1287,3 +1287,47 @@ fn several_montage_layers_move_together_and_locked_ones_stay() {
     assert_eq!(p.shift_layers(&[1, 2], 3), (3, true));
     assert_eq!(ins(&p), vec![before[0], before[1], before[2] + 3]);
 }
+
+#[test]
+fn a_longer_animatic_shot_keeps_its_drawing_and_its_duration_can_be_edited() {
+    let mut p = Project::blank(64, 36, 24, 24);
+    p.storyboard = (1..=3).map(crate::model::Panel::new).collect();
+    for x in &mut p.storyboard {
+        x.dur = 1.0;
+    }
+    let built = p.build_animatic();
+    p.length = built.length;
+    let at = p.set_animatic(built).unwrap();
+    let id = p.layers[at].precomp.unwrap();
+    assert_eq!(p.panel_clip_frames(1), Some((24, 24)));
+    // Alargar desde el panel: la barra crece, lo siguiente se corre y la duración total acompaña.
+    p.set_panel_duration(1, 96);
+    assert_eq!(p.panel_clip_frames(1), Some((24, 96)));
+    assert_eq!(p.panel_clip_frames(2), Some((120, 24)));
+    assert_eq!((p.comp(id).unwrap().length, p.storyboard[1].dur), (144, 4.0));
+    assert!(p.comp(p.storyboard[1].comp.unwrap()).unwrap().length >= 96);
+}
+
+#[test]
+fn the_extended_part_of_a_shot_is_not_blank() {
+    let mut p = Project::blank(64, 36, 24, 24);
+    p.storyboard = vec![crate::model::Panel::new(1)];
+    p.storyboard[0].dur = 1.0;
+    let mut d = Drawing::default();
+    d.strokes.push(stroke(vec![[4.0, 18.0], [60.0, 18.0]], Vec::new(), None, [0, 0, 0, 255], 10.0));
+    p.set_panel_drawing(0, d);
+    let built = p.build_animatic();
+    p.length = built.length;
+    let at = p.set_animatic(built).unwrap();
+    let id = p.layers[at].precomp.unwrap();
+    p.length = 200;
+    p.layers[at].out_f = None;
+    p.enter_comp_id(id, 0, 0);
+    let clip = p.layers.iter().position(|l| l.precomp.is_some()).unwrap();
+    p.layers[clip].out_f = Some(150);
+    p.length = 151;
+    let px = |f| crate::render::render_frame(&p, f, 1.0).unwrap().data().to_vec();
+    let first = px(0);
+    assert!(first.chunks(4).any(|c| c[0] < 100), "el dibujo se ve al principio");
+    assert_eq!(px(140), first, "y sigue viéndose en la parte alargada");
+}

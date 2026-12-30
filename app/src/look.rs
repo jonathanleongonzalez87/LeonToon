@@ -161,10 +161,12 @@ fn sign_drawings(p: &Project, sig: &mut [u64], depth: u8) {
                 if depth >= 8 {
                     continue;
                 }
-                let len = (sig.len() as u32).saturating_sub(layer.in_f).min(comp.length) as usize;
+                let rest = (sig.len() as u32).saturating_sub(layer.in_f);
+                // Un plano alargado sigue mostrando su dibujo.
+                let len = if comp.panel { rest } else { rest.min(comp.length) } as usize;
                 let mut sub = p.shell();
                 sub.layers = comp.layers.clone();
-                sub.length = comp.length;
+                sub.length = comp.length.max(len as u32);
                 sub.comps = p.comps.clone();
                 let mut inner = vec![0u64; len];
                 sign_drawings(&sub, &mut inner, depth + 1);

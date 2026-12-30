@@ -1291,6 +1291,7 @@ impl LeonApp {
                 if !self.project.trim_layer_in(li, f) {
                     self.say(LINK_LOCKED);
                 }
+                self.project.sync_panel_from_clip(li);
             }
             Act::BarOut(li, f) => {
                 let last = self.project.length.saturating_sub(1);
@@ -1298,6 +1299,7 @@ impl LeonApp {
                 if !self.project.trim_layer_out(li, if o >= last { None } else { Some(o) }) {
                     self.say(LINK_LOCKED);
                 }
+                self.project.sync_panel_from_clip(li);
             }
             Act::Split(li, f) => self.mt_split(f, Some(li)),
             Act::BarShift(li, d) => {

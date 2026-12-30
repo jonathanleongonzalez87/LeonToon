@@ -2332,11 +2332,21 @@ impl Project {
             }
         }
         let inner = std::mem::replace(&mut self.layers, lv.layers);
+        let mut new_length = None;
         if let Some(c) = self.comps.iter_mut().find(|c| c.id == lv.comp_id) {
             c.layers = inner;
+            if c.panel && c.length != self.length {
+                new_length = Some(self.length);
+            }
             c.length = self.length;
         }
         self.length = lv.length;
+        // Cambiar la duración desde dentro del plano cambia también su barra en el animatic.
+        if let Some(frames) = new_length {
+            if let Some(i) = self.storyboard.iter().position(|p| p.comp == Some(lv.comp_id)) {
+                self.set_panel_duration(i, frames);
+            }
+        }
         Some((lv.cl, lv.frame))
     }
 
@@ -2740,6 +2750,83 @@ impl Project {
             }
         }
         crate::animatic::build_sized(&self.storyboard, fps, self.width as f32)
+    }
+
+    /// La composición donde está la barra del plano `i` (`None`: la que está abierta) y la posición de esa barra.
+    fn panel_clip(&self, i: usize) -> Option<(Option<u64>, usize)> {
+        let id = self.storyboard.get(i)?.comp?;
+        let at = |ls: &[Layer]| ls.iter().position(|l| l.kind == LayerKind::Precomp && l.precomp == Some(id));
+        if let Some(li) = at(&self.layers) {
+            return Some((None, li));
+        }
+        self.comps.iter().filter(|c| c.name == crate::animatic::NAME).find_map(|c| at(&c.layers).map(|li| (Some(c.id), li)))
+    }
+
+    /// Lo que la entrada de la barra del plano `i` se adelanta por su transición.
+    fn panel_overlap(&self, i: usize) -> u32 {
+        use crate::animatic::{fade_frames, kind, Trans};
+        let solapa = i > 0 && matches!(kind(&self.storyboard[i].trans), Trans::Fade | Trans::Slide | Trans::Push);
+        if solapa { fade_frames(self.fps.max(1)) } else { 0 }
+    }
+
+    /// Dónde empieza el plano `i` en el animatic y cuántos cuadros dura según su barra.
+    pub fn panel_clip_frames(&self, i: usize) -> Option<(u32, u32)> {
+        let (comp, li) = self.panel_clip(i)?;
+        let (layers, length) = match comp.and_then(|id| self.comp(id)) {
+            Some(c) => (&c.layers, c.length),
+            None => (&self.layers, self.length),
+        };
+        let l = &layers[li];
+        let total = (l.out_frame(length) + 1).saturating_sub(l.in_f).max(1);
+        let over = self.panel_overlap(i).min(total - 1);
+        Some((l.in_f + over, total - over))
+    }
+
+    /// Guarda en el storyboard lo que dura ahora la barra `li`, si es la de un plano.
+    pub fn sync_panel_from_clip(&mut self, li: usize) {
+        let Some(id) = self.layers.get(li).filter(|l| l.kind == LayerKind::Precomp).and_then(|l| l.precomp) else { return };
+        let Some(i) = self.storyboard.iter().position(|p| p.comp == Some(id)) else { return };
+        if let Some((_, frames)) = self.panel_clip_frames(i) {
+            self.storyboard[i].dur = frames as f32 / self.fps.max(1) as f32;
+        }
+    }
+
+    /// Cambia cuánto dura el plano `i`. Si tiene barra en el animatic, la alarga o acorta y corre lo que viene después
+    /// (el audio se queda donde está).
+    pub fn set_panel_duration(&mut self, i: usize, frames: u32) {
+        let frames = frames.max(1);
+        let fps = self.fps.max(1);
+        let clip = self.panel_clip(i);
+        let shown = self.panel_clip_frames(i);
+        let Some(p) = self.storyboard.get_mut(i) else { return };
+        p.dur = frames as f32 / fps as f32;
+        let id = p.comp;
+        if let Some(c) = self.comps.iter_mut().find(|c| Some(c.id) == id) {
+            c.length = c.length.max(frames);
+        }
+        let (Some((comp, li)), Some((_, old))) = (clip, shown) else { return };
+        let delta = frames as i32 - old as i32;
+        if delta == 0 {
+            return;
+        }
+        let (layers, length) = match comp {
+            Some(cid) => match self.comps.iter_mut().find(|c| c.id == cid) {
+                Some(c) => (&mut c.layers, &mut c.length),
+                None => return,
+            },
+            None => (&mut self.layers, &mut self.length),
+        };
+        let start = layers[li].in_f;
+        let end = (layers[li].out_frame(*length) as i64 + delta as i64).max(start as i64) as u32;
+        for (k, l) in layers.iter_mut().enumerate() {
+            let own_subtitle = l.kind == LayerKind::Text && l.text.as_ref().map_or(false, |t| id.is_some() && t.panel == id);
+            if k == li || own_subtitle {
+                l.out_f = Some(end.max(l.in_f));
+            } else if l.kind != LayerKind::Audio && l.in_f > start {
+                l.shift_time(delta);
+            }
+        }
+        *length = (*length as i64 + delta as i64).max(end as i64 + 1) as u32;
     }
 
     /// ¿Hay una composición «Animatic» en la que se está trabajando (abierta, o como capa de la composición actual)?

@@ -1479,7 +1479,15 @@ impl LeonApp {
         let (w, h) = (self.project.width as f32, self.project.height as f32);
         let mut start = 0.0f32;
         let mut go = None;
+        let mut new_dur = None;
+        let mut begin = false;
+        // Lo que dura y dónde empieza cada plano es lo que diga su barra del animatic, si ya la tiene.
+        let clips: Vec<Option<(u32, u32)>> = (0..self.project.storyboard.len()).map(|i| self.project.panel_clip_frames(i)).collect();
         for (i, p) in self.project.storyboard.iter_mut().enumerate() {
+            let mut secs = clips[i].map_or(p.dur, |c| c.1 as f32 / fps);
+            if let Some((from, _)) = clips[i] {
+                start = from as f32 / fps;
+            }
             ui.horizontal(|ui| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(64.0, 64.0 * h / w), Sense::click());
                 paint_thumb(ui.painter(), r, &p.drawing, w, h, Color32::WHITE);
@@ -1489,7 +1497,11 @@ impl LeonApp {
                 ui.vertical(|ui| {
                     ui.label(RichText::new(format!("{}  {}", i + 1, p.title)).color(TX));
                     ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut p.dur).range(0.1..=600.0).speed(0.05).max_decimals(1).suffix(" s"));
+                        let d = ui.add(egui::DragValue::new(&mut secs).range(0.1..=600.0).speed(0.05).max_decimals(1).suffix(" s"));
+                        begin |= d.drag_started() || d.gained_focus();
+                        if d.changed() {
+                            new_dur = Some((i, (secs * fps).round().max(1.0) as u32));
+                        }
                         let cur = crate::animatic::kind(&p.trans);
                         egui::ComboBox::from_id_salt(("plano_trans", i)).selected_text(crate::animatic::trans_name(cur)).width(112.0).show_ui(ui, |ui| {
                             for (k, name) in crate::animatic::TRANSITIONS {
@@ -1501,7 +1513,13 @@ impl LeonApp {
                     });
                 });
             });
-            start += p.dur;
+            start += secs;
+        }
+        if begin {
+            self.checkpoint();
+        }
+        if let Some((i, frames)) = new_dur {
+            self.project.set_panel_duration(i, frames);
         }
         if let Some((i, s)) = go {
             self.sb_sel = i;
