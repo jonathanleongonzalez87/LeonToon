@@ -271,7 +271,7 @@ impl LeonApp {
                                 self.start_export(ExportKind::Sheet { path, cols }, a, b, scale, tr);
                             }
                         }
-                        if pill(ui, "Storyboard a PDF", false).on_hover_text("Hojas A4 con la miniatura de cada plano y sus textos").clicked() {
+                        if pill(ui, "Storyboard a PDF", false).on_hover_text("Hojas con la miniatura de cada plano y sus textos").clicked() {
                             self.export_storyboard_pdf();
                         }
                         if pill(ui, "GIF animado", false).clicked() {

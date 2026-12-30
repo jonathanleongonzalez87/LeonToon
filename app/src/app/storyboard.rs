@@ -431,7 +431,7 @@ impl LeonApp {
             self.open_panel(j);
         }
     }
-    /// Exporta el storyboard a PDF: pide dónde guardarlo y escribe una hoja A4 por cada seis planos.
+    /// Abre la ventana de opciones del PDF del storyboard.
     pub(super) fn export_storyboard_pdf(&mut self) {
         self.pdf_dialog = Some(self.pdf_title_or_default());
     }
@@ -455,6 +455,7 @@ impl LeonApp {
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 go = true;
             }
+            self.pdf_options_ui(ui);
             ui.horizontal(|ui| {
                 go |= pill(ui, "Exportar…", true).clicked();
                 cancel = pill(ui, "Cancelar", false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -475,15 +476,44 @@ impl LeonApp {
         }
     }
 
+    /// Planos por hoja, hoja, orientación y textos completos.
+    fn pdf_options_ui(&mut self, ui: &mut egui::Ui) {
+        use crate::pdf::{PAPERS, PER_PAGE_CHOICES};
+        let o = &mut self.pdf_opts;
+        egui::Grid::new("pdf_opts").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+            ui.label("Planos por hoja");
+            ui.horizontal(|ui| {
+                for n in PER_PAGE_CHOICES {
+                    ui.selectable_value(&mut o.per_page, n, n.to_string());
+                }
+            });
+            ui.end_row();
+            ui.label("Tamaño de hoja");
+            ui.horizontal(|ui| {
+                for (i, (name, _, _)) in PAPERS.iter().enumerate() {
+                    ui.selectable_value(&mut o.paper, i, *name);
+                }
+            });
+            ui.end_row();
+            ui.label("Orientación");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut o.landscape, false, "Vertical");
+                ui.selectable_value(&mut o.landscape, true, "Horizontal");
+            });
+            ui.end_row();
+        });
+        ui.checkbox(&mut o.full_text, "Textos completos").on_hover_text("La fila crece y caben menos planos en esa hoja. Sin marcar, los textos largos se cortan con «...».");
+    }
+
     /// Escribe el PDF del storyboard en `path` y avisa del resultado.
     pub(super) fn write_storyboard_pdf(&mut self, path: &std::path::Path) {
         let title = self.pdf_title_or_default();
         // Se exporta la composición principal aunque se esté dentro de un plano.
         let root = self.project.root_clone();
-        match crate::pdf::storyboard_pdf(&root, &title).and_then(|bytes| std::fs::write(path, bytes).map(|_| ()).map_err(|e| e.to_string())) {
-            Ok(()) => {
+        match crate::pdf::storyboard_pdf(&root, &title, &self.pdf_opts).and_then(|(bytes, pages)| std::fs::write(path, bytes).map(|_| pages).map_err(|e| e.to_string())) {
+            Ok(pages) => {
                 let size = std::fs::metadata(path).map_or(0, |m| m.len());
-                self.finish_export(true, format!("Storyboard en PDF guardado: {} planos", root.storyboard.len()), format!("{} página(s) · {:.1} MB", root.storyboard.len().div_ceil(crate::pdf::PER_PAGE), size as f64 / 1_048_576.0), Some(path.to_path_buf()));
+                self.finish_export(true, format!("Storyboard en PDF guardado: {} planos", root.storyboard.len()), format!("{} página(s) · {:.1} MB", pages, size as f64 / 1_048_576.0), Some(path.to_path_buf()));
             }
             Err(e) => self.finish_export(false, "No se pudo exportar el PDF", e, None),
         }
