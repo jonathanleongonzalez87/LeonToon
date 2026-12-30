@@ -3,7 +3,7 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.8.0**.
+actual es la **0.9.0**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
@@ -158,6 +158,12 @@ Al crear el animatic se añaden dos tipos de capa de texto sobre los clips. La c
 ## Exportar
 
 PNG, GIF y MP4 (para MP4 hace falta [ffmpeg](https://ffmpeg.org/) aparte). Los proyectos se guardan como `.ltoon`; uno que tenga capas de video no se abre con versiones anteriores a la 0.8.0.
+
+**Con el look de la mesa.** Si la hoja tiene un papel de estudio, la exportación puede llevar su grano y la luz de la mesa, y «Cambiar el papel con cada dibujo nuevo» renueva la fibra cada vez que cambia un dibujo (también se ve al reproducir). La escala y la intensidad del grano se ajustan en la mesa de luz. Con el grano, los archivos pesan bastante más, sobre todo el GIF.
+
+## Guardado y recuperación
+
+El programa pregunta antes de descartar cambios, guarda una copia de recuperación por cada ventana (conserva las anteriores) y, si un proyecto está dañado, ofrece abrir su versión anterior.
 
 ## Descargar
 
