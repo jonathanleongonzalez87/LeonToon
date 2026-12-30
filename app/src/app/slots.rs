@@ -257,7 +257,7 @@ mod tests {
             if slots.contains(&Slot::Main) {
                 let d = room.default_editor(set, Slot::Main);
                 assert!(d == Editor::Viewer || d == Editor::Storyboard);
-                assert_eq!(d == Editor::Storyboard, room.def().story);
+                assert_eq!(d == Editor::Storyboard, room.def().story || (set == "story" && room == RoomKind::Exportar));
             }
             assert!(slots.contains(&Slot::Layers) && slots.contains(&Slot::Props));
         }

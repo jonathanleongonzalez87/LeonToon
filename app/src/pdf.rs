@@ -5,14 +5,65 @@
 
 use crate::model::{Layer, LayerKind, Panel, Project};
 
-const PAGE_W: f32 = 595.0;
-const PAGE_H: f32 = 842.0;
+/// Tamaños de hoja en puntos (ancho y alto en vertical).
+pub const PAPERS: [(&str, f32, f32); 4] = [("A4", 595.0, 842.0), ("Carta", 612.0, 792.0), ("Oficio", 612.0, 936.0), ("A3", 842.0, 1191.0)];
+/// Planos por hoja que se pueden elegir.
+pub const PER_PAGE_CHOICES: [usize; 6] = [1, 2, 4, 6, 9, 12];
 const MARGIN: f32 = 36.0;
-const COLS: usize = 2;
-const ROWS: usize = 3;
 const GAP: f32 = 14.0;
-/// Planos por página.
-pub const PER_PAGE: usize = COLS * ROWS;
+const LINE: f32 = 9.5;
+/// Alto del encabezado de un plano (número, título y duración) entre la imagen y sus textos.
+const HEAD: f32 = 24.0;
+
+/// Cómo se reparte el storyboard en las hojas.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PdfOptions {
+    pub per_page: usize,
+    pub landscape: bool,
+    /// Índice en `PAPERS`.
+    pub paper: usize,
+    /// Textos completos: la fila crece y lo que no cabe pasa a otra hoja. Si no, se cortan con «...».
+    pub full_text: bool,
+}
+
+impl Default for PdfOptions {
+    fn default() -> Self {
+        PdfOptions { per_page: 6, landscape: false, paper: 0, full_text: true }
+    }
+}
+
+impl PdfOptions {
+    fn grid(&self) -> (usize, usize) {
+        let (short, long) = match self.per_page {
+            1 => (1, 1),
+            2 => (1, 2),
+            4 => (2, 2),
+            9 => (3, 3),
+            12 => (3, 4),
+            _ => (2, 3),
+        };
+        if self.landscape {
+            (long, short)
+        } else {
+            (short, long)
+        }
+    }
+    fn page(&self) -> (f32, f32) {
+        let (_, w, h) = PAPERS[self.paper.min(PAPERS.len() - 1)];
+        if self.landscape {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    }
+}
+
+/// Un plano en una hoja (o la continuación de sus textos).
+struct Cell {
+    panel: usize,
+    cont: bool,
+    lines: Vec<String>,
+}
 
 /// Convierte un texto a bytes WinAnsi (Latin-1) con escapes de PDF: lo que no cabe se cambia por «?».
 fn pdf_text(s: &str) -> Vec<u8> {
@@ -106,94 +157,136 @@ fn panel_jpeg(p: &Project, panel: &Panel, width_px: u32) -> Result<(u32, u32, Ve
     Ok((w, h, bytes))
 }
 
-/// Escribe el storyboard completo como PDF. `title` sale en la cabecera de cada página.
-pub fn storyboard_pdf(p: &Project, title: &str) -> Result<Vec<u8>, String> {
+/// Los textos de un plano, ya partidos en líneas de como mucho `max_chars`.
+fn panel_lines(panel: &Panel, max_chars: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for (label, value) in [("Acción", &panel.action), ("Diálogo", &panel.dialogue), ("Cámara", &panel.camera), ("Transición", &panel.trans), ("Notas", &panel.notes)] {
+        if !value.trim().is_empty() {
+            lines.extend(wrap(&format!("{label}: {}", value.trim()), max_chars));
+        }
+    }
+    if panel.cam.is_some() {
+        lines.push("Cámara animada (zoom y desplazamiento)".into());
+    }
+    lines
+}
+
+/// Escribe el storyboard completo como PDF y devuelve también cuántas hojas tiene. `title` sale en la cabecera de cada una.
+pub fn storyboard_pdf(p: &Project, title: &str, opts: &PdfOptions) -> Result<(Vec<u8>, usize), String> {
     let panels = &p.storyboard;
     if panels.is_empty() {
         return Err("No hay planos que exportar".into());
     }
     let n = panels.len();
-    let pages = n.div_ceil(PER_PAGE);
-    let cell_w = (PAGE_W - 2.0 * MARGIN - GAP * (COLS as f32 - 1.0)) / COLS as f32;
-    let top = PAGE_H - MARGIN - 22.0;
+    let (page_w, page_h) = opts.page();
+    let (cols, rows) = opts.grid();
+    let cell_w = (page_w - 2.0 * MARGIN - GAP * (cols as f32 - 1.0)) / cols as f32;
+    let top = page_h - MARGIN - 22.0;
     let bottom = MARGIN + 14.0;
-    let cell_h = (top - bottom - GAP * (ROWS as f32 - 1.0)) / ROWS as f32;
-    let img_h = cell_w * p.height as f32 / p.width.max(1) as f32;
-    let text_lines = (((cell_h - img_h - 20.0) / 9.5).floor() as usize).max(2);
-    let max_chars = ((cell_w - 8.0) / (7.5 * 0.5)) as usize;
+    let avail = top - bottom;
+    let cell_h = (avail - GAP * (rows as f32 - 1.0)) / rows as f32;
+    // La imagen conserva sus proporciones y deja sitio al menos para tres líneas de texto.
+    let aspect = p.height as f32 / p.width.max(1) as f32;
+    let img_w = cell_w.min((cell_h - HEAD - 3.0 * LINE).max(20.0) / aspect);
+    let img_h = img_w * aspect;
+    let max_chars = (((cell_w - 8.0) / (7.5 * 0.5)) as usize).max(10);
+    // Líneas que caben en la celda normal, y en una fila que ocupe la hoja entera.
+    let cell_lines = (((cell_h - img_h - HEAD + 4.0) / LINE).floor() as usize).max(2);
+    let page_lines = (((avail - img_h - HEAD + 4.0) / LINE).floor() as usize).max(cell_lines);
+
+    let mut cells: Vec<Cell> = Vec::new();
+    for (i, panel) in panels.iter().enumerate() {
+        let mut lines = panel_lines(panel, max_chars);
+        if !opts.full_text {
+            if lines.len() > cell_lines {
+                lines.truncate(cell_lines);
+                if let Some(last) = lines.last_mut() {
+                    let keep: String = last.chars().take(max_chars.saturating_sub(3)).collect();
+                    *last = format!("{keep}...");
+                }
+            }
+            cells.push(Cell { panel: i, cont: false, lines });
+        } else if lines.len() <= page_lines {
+            cells.push(Cell { panel: i, cont: false, lines });
+        } else {
+            for (k, chunk) in lines.chunks(page_lines).enumerate() {
+                cells.push(Cell { panel: i, cont: k > 0, lines: chunk.to_vec() });
+            }
+        }
+    }
+    // Filas que se van llenando: una fila con más texto es más alta y deja menos planos en esa hoja.
+    let mut layout: Vec<Vec<(f32, &[Cell])>> = vec![Vec::new()];
+    let mut y = top;
+    for row in cells.chunks(cols) {
+        let most = row.iter().map(|c| c.lines.len()).max().unwrap_or(0);
+        let h = cell_h.max(img_h + HEAD - 4.0 + most as f32 * LINE);
+        let page = layout.last_mut().expect("siempre hay una hoja");
+        if !page.is_empty() && (page.len() >= rows || y - h < bottom - 0.5) {
+            layout.push(Vec::new());
+            y = top;
+        }
+        layout.last_mut().expect("siempre hay una hoja").push((y, row));
+        y -= h + GAP;
+    }
+    let pages = layout.len();
 
     // Numeración de objetos: 1 catálogo, 2 páginas, 3 y 4 las fuentes, luego las imágenes, luego (contenido, página) por página.
     let first_img = 5usize;
     let first_page = first_img + n;
     let mut objs: Vec<Vec<u8>> = Vec::new();
-    let put = |objs: &mut Vec<Vec<u8>>, body: Vec<u8>| objs.push(body);
-    put(&mut objs, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objs.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
     let kids: Vec<String> = (0..pages).map(|k| format!("{} 0 R", first_page + k * 2 + 1)).collect();
-    put(&mut objs, format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", kids.join(" ")).into_bytes());
-    put(&mut objs, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec());
-    put(&mut objs, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec());
+    objs.push(format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", kids.join(" ")).into_bytes());
+    objs.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec());
+    objs.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec());
+    // Con pocos planos por hoja la imagen sale más grande y necesita más píxeles.
+    let jpeg_w = ((img_w * 2.0) as u32).clamp(640, 1600);
     for panel in panels {
-        let (w, h, jpg) = panel_jpeg(p, panel, 640)?;
+        let (w, h, jpg) = panel_jpeg(p, panel, jpeg_w)?;
         let mut body = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpg.len()).into_bytes();
         body.extend_from_slice(&jpg);
         body.extend_from_slice(b"\nendstream");
-        put(&mut objs, body);
+        objs.push(body);
     }
-    for page in 0..pages {
-        let range = page * PER_PAGE..((page + 1) * PER_PAGE).min(n);
+    for (page, page_rows) in layout.iter().enumerate() {
         let mut c: Vec<u8> = Vec::new();
         let text = |c: &mut Vec<u8>, font: u8, size: f32, x: f32, y: f32, s: &str| {
             c.extend_from_slice(format!("BT /F{font} {size} Tf {x:.1} {y:.1} Td (").as_bytes());
             c.extend_from_slice(&pdf_text(s));
             c.extend_from_slice(b") Tj ET\n");
         };
-        text(&mut c, 2, 11.0, MARGIN, PAGE_H - MARGIN - 8.0, title);
-        text(&mut c, 1, 8.0, PAGE_W - MARGIN - 70.0, PAGE_H - MARGIN - 8.0, &format!("Página {} de {pages}", page + 1));
-        c.extend_from_slice(format!("0.7 w {MARGIN:.1} {:.1} m {:.1} {:.1} l S\n", top + 6.0, PAGE_W - MARGIN, top + 6.0).as_bytes());
+        text(&mut c, 2, 11.0, MARGIN, page_h - MARGIN - 8.0, title);
+        text(&mut c, 1, 8.0, page_w - MARGIN - 70.0, page_h - MARGIN - 8.0, &format!("Página {} de {pages}", page + 1));
+        c.extend_from_slice(format!("0.7 w {MARGIN:.1} {:.1} m {:.1} {:.1} l S\n", top + 6.0, page_w - MARGIN, top + 6.0).as_bytes());
         let mut xobjs = Vec::new();
-        for (slot, i) in range.clone().enumerate() {
-            let (col, row) = (slot % COLS, slot / COLS);
-            let x = MARGIN + col as f32 * (cell_w + GAP);
-            let y_top = top - row as f32 * (cell_h + GAP);
-            let panel = &panels[i];
-            let img_id = first_img + i;
-            xobjs.push(format!("/Im{i} {img_id} 0 R"));
-            c.extend_from_slice(format!("q {cell_w:.1} 0 0 {img_h:.1} {x:.1} {:.1} cm /Im{i} Do Q\n", y_top - img_h).as_bytes());
-            c.extend_from_slice(format!("0.5 w {x:.1} {:.1} {cell_w:.1} {img_h:.1} re S\n", y_top - img_h).as_bytes());
-            let heading = format!("{}  {}  ({:.1} s)", panel.label(i), if panel.title.trim().is_empty() { "Plano" } else { panel.title.trim() }, panel.dur);
-            let max_h = ((cell_w - 4.0) / (9.0 * 0.55)) as usize;
-            let heading: String = heading.chars().take(max_h).collect();
-            text(&mut c, 2, 9.0, x, y_top - img_h - 12.0, &heading);
-            let mut lines: Vec<String> = Vec::new();
-            for (label, value) in [("Acción", &panel.action), ("Diálogo", &panel.dialogue), ("Cámara", &panel.camera), ("Transición", &panel.trans), ("Notas", &panel.notes)] {
-                if !value.trim().is_empty() {
-                    lines.extend(wrap(&format!("{label}: {}", value.trim()), max_chars));
+        for (y_top, row) in page_rows {
+            for (col, cell) in row.iter().enumerate() {
+                let x = MARGIN + col as f32 * (cell_w + GAP);
+                let i = cell.panel;
+                let panel = &panels[i];
+                let img_id = first_img + i;
+                xobjs.push(format!("/Im{i} {img_id} 0 R"));
+                c.extend_from_slice(format!("q {img_w:.1} 0 0 {img_h:.1} {x:.1} {:.1} cm /Im{i} Do Q\n", y_top - img_h).as_bytes());
+                c.extend_from_slice(format!("0.5 w {x:.1} {:.1} {img_w:.1} {img_h:.1} re S\n", y_top - img_h).as_bytes());
+                let name = if panel.title.trim().is_empty() { "Plano" } else { panel.title.trim() };
+                let heading = format!("{}  {}  ({:.1} s){}", panel.label(i), name, panel.dur, if cell.cont { " (cont.)" } else { "" });
+                let max_h = ((cell_w - 4.0) / (9.0 * 0.55)) as usize;
+                let heading: String = heading.chars().take(max_h).collect();
+                text(&mut c, 2, 9.0, x, y_top - img_h - 12.0, &heading);
+                for (k, line) in cell.lines.iter().enumerate() {
+                    text(&mut c, 1, 7.5, x, y_top - img_h - HEAD - k as f32 * LINE, line);
                 }
-            }
-            if panel.cam.is_some() {
-                lines.push("Cámara animada (zoom y desplazamiento)".into());
-            }
-            let truncated = lines.len() > text_lines;
-            lines.truncate(text_lines);
-            if truncated {
-                if let Some(last) = lines.last_mut() {
-                    let keep: String = last.chars().take(max_chars.saturating_sub(3)).collect();
-                    *last = format!("{keep}...");
-                }
-            }
-            for (k, line) in lines.iter().enumerate() {
-                text(&mut c, 1, 7.5, x, y_top - img_h - 24.0 - k as f32 * 9.5, line);
             }
         }
         let mut content = format!("<< /Length {} >>\nstream\n", c.len()).into_bytes();
         content.extend_from_slice(&c);
         content.extend_from_slice(b"endstream");
-        put(&mut objs, content);
+        objs.push(content);
         let content_id = first_page + page * 2;
-        put(
-            &mut objs,
+        xobjs.dedup();
+        objs.push(
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W} {PAGE_H}] /Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << {} >> >> >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w} {page_h}] /Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << {} >> >> >>",
                 xobjs.join(" ")
             )
             .into_bytes(),
@@ -214,7 +307,7 @@ pub fn storyboard_pdf(p: &Project, title: &str) -> Result<Vec<u8>, String> {
         out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
     }
     out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
-    Ok(out)
+    Ok((out, pages))
 }
 
 #[cfg(test)]
@@ -232,6 +325,10 @@ mod tests {
         p
     }
 
+    fn short() -> PdfOptions {
+        PdfOptions { full_text: false, ..Default::default() }
+    }
+
     fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
         hay.windows(needle.len()).position(|w| w == needle)
     }
@@ -239,7 +336,7 @@ mod tests {
     #[test]
     fn the_pdf_has_one_page_per_six_panels_and_a_valid_cross_reference_table() {
         for (n, pages) in [(1usize, 1usize), (6, 1), (7, 2), (13, 3)] {
-            let pdf = storyboard_pdf(&project(n), "Prueba").unwrap();
+            let pdf = storyboard_pdf(&project(n), "Prueba", &short()).unwrap().0;
             assert!(pdf.starts_with(b"%PDF-1.4"));
             assert!(pdf.ends_with(b"%%EOF\n"));
             assert!(find(&pdf, format!("/Count {pages} ").as_bytes()).is_some(), "{n} planos → {pages} páginas");
@@ -262,7 +359,7 @@ mod tests {
         assert_eq!(pdf_text("Acción ñ ¿?"), b"Acci\xF3n \xF1 \xBF?".to_vec());
         assert_eq!(pdf_text("a(b)c\\d"), b"a\\(b\\)c\\\\d".to_vec());
         assert_eq!(pdf_text("日本"), b"??".to_vec());
-        let pdf = storyboard_pdf(&project(1), "T").unwrap();
+        let pdf = storyboard_pdf(&project(1), "T", &short()).unwrap().0;
         // Ningún paréntesis ni barra sin escapar de los textos rompe el flujo: el diálogo aparece con sus escapes.
         assert!(find(&pdf, b"(dijo\\)").is_some());
     }
@@ -272,6 +369,33 @@ mod tests {
         let lines = wrap("uno dos tres cuatro cinco seis siete ocho", 12);
         assert!(lines.len() >= 3 && lines.iter().all(|l| l.chars().count() <= 12), "{lines:?}");
         assert_eq!(wrap("abcdefghijklmnopqrstuvwxyz", 10).len(), 3);
-        assert!(storyboard_pdf(&Project::blank(1280, 720, 24, 24), "T").is_err());
+        assert!(storyboard_pdf(&Project::blank(1280, 720, 24, 24), "T", &short()).is_err());
+    }
+
+    #[test]
+    fn full_text_is_never_cut_and_takes_more_pages() {
+        let mut pr = project(6);
+        for pn in &mut pr.storyboard {
+            pn.notes = format!("{}FINAL", "palabra ".repeat(900));
+        }
+        let (cut, one) = storyboard_pdf(&pr, "T", &short()).unwrap();
+        assert_eq!(one, 1);
+        assert!(find(&cut, b"FINAL").is_none());
+        let (all, many) = storyboard_pdf(&pr, "T", &PdfOptions::default()).unwrap();
+        assert!(many > 1);
+        assert_eq!(all.windows(5).filter(|w| w == b"FINAL").count(), 6);
+    }
+
+    #[test]
+    fn every_layout_option_gives_its_page_count_and_size() {
+        for per_page in PER_PAGE_CHOICES {
+            for landscape in [false, true] {
+                let o = PdfOptions { per_page, landscape, paper: 1, full_text: false };
+                let (pdf, pages) = storyboard_pdf(&project(12), "T", &o).unwrap();
+                assert_eq!(pages, 12usize.div_ceil(per_page), "{per_page} {landscape}");
+                let size: &[u8] = if landscape { b"/MediaBox [0 0 792 612]" } else { b"/MediaBox [0 0 612 792]" };
+                assert!(find(&pdf, size).is_some());
+            }
+        }
     }
 }

@@ -582,7 +582,7 @@ impl RoomKind {
         use RoomKind as R;
         match slot {
             Slot::Main => {
-                if self.def().story {
+                if self.def().story || (set == "story" && self == R::Exportar) {
                     Editor::Storyboard
                 } else {
                     Editor::Viewer

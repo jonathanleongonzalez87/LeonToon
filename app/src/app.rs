@@ -506,6 +506,7 @@ pub struct LeonApp {
     clip_stale: Option<u64>,
     /// Título del PDF del storyboard (vacío = el nombre del proyecto) y el texto del diálogo de exportar.
     pdf_title: String,
+    pdf_opts: crate::pdf::PdfOptions,
     pdf_dialog: Option<String>,
     rdrag: Option<rsel::RDrag>,
     /// Transformación modal en curso (G, S o R, Issue #217) y último cuadro en que el visor se dibujó (y si el puntero estaba encima).
@@ -935,6 +936,7 @@ impl LeonApp {
             rsel: None,
             clip_stale: None,
             pdf_title: String::new(),
+            pdf_opts: Default::default(),
             pdf_dialog: None,
             rdrag: None,
             modal: None,
