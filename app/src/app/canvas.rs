@@ -431,9 +431,34 @@ thread_local! {
 
 /// Memoria de vídeo para las texturas de los mapas de bits: unas 64 de 1920x1080. Las que se ven en el fotograma actual
 /// se conservan aunque entre todas pasen del tope.
-const RASTER_TEX_MAX: usize = 512 << 20;
+const RASTER_TEX_MAX: usize = 256 << 20;
 
-/// Textura de un mapa de bits. `tint`: 0 sin tinte, 1 papel cebolla anterior, 2 posterior.
+/// Primera clave de las texturas reducidas para miniaturas: `THUMB + factor` (1 de cada `factor` píxeles por lado).
+const THUMB: u8 = 10;
+
+/// Los píxeles premultiplicados reducidos `f` veces por lado, promediando cada bloque.
+fn downscaled(data: &[u8], w: usize, h: usize, f: usize) -> ([usize; 2], Vec<u8>) {
+    let (nw, nh) = (w.div_ceil(f), h.div_ceil(f));
+    let mut out = Vec::with_capacity(nw * nh * 4);
+    for by in 0..nh {
+        for bx in 0..nw {
+            let (x1, y1) = (((bx + 1) * f).min(w), ((by + 1) * f).min(h));
+            let mut sum = [0u32; 4];
+            for y in by * f..y1 {
+                for px in data[(y * w + bx * f) * 4..(y * w + x1) * 4].chunks_exact(4) {
+                    for k in 0..4 {
+                        sum[k] += px[k] as u32;
+                    }
+                }
+            }
+            let n = ((x1 - bx * f) * (y1 - by * f)) as u32;
+            out.extend(sum.map(|s| ((s + n / 2) / n) as u8));
+        }
+    }
+    ([nw, nh], out)
+}
+
+/// Textura de un mapa de bits. `tint`: 0 sin tinte, 1 papel cebolla anterior, 2 posterior, `THUMB + f` miniatura reducida.
 fn raster_tex_id(ctx: &egui::Context, r: &crate::raster::Raster, tint: u8) -> egui::TextureId {
     let now = ctx.cumulative_pass_nr();
     RASTER_TEX.with(|c| {
@@ -442,6 +467,9 @@ fn raster_tex_id(ctx: &egui::Context, r: &crate::raster::Raster, tint: u8) -> eg
             let size = [r.w as usize, r.h as usize];
             let img = if tint == 0 {
                 egui::ColorImage::from_rgba_premultiplied(size, &r.data())
+            } else if tint > THUMB {
+                let (small, px) = downscaled(&r.data(), size[0], size[1], (tint - THUMB) as usize);
+                egui::ColorImage::from_rgba_premultiplied(small, &px)
             } else {
                 let t = if tint == 1 { ONION_BEFORE } else { ONION_AFTER };
                 let mut px = Vec::with_capacity(r.data().len());
@@ -580,12 +608,22 @@ impl LeonApp {
 
 /// Miniatura de un dibujo (en coordenadas de la escena w×h) dentro de `rect`.
 pub(super) fn paint_thumb(painter: &egui::Painter, rect: Rect, d: &Drawing, w: f32, h: f32, bg: Color32) {
+    // Fuera de la zona visible no se sube ninguna textura: en un storyboard largo son cientos de MB.
+    if !rect.intersects(painter.clip_rect()) {
+        return;
+    }
     painter.rect_filled(rect, 1.0, bg);
     let z = (rect.width() / w).min(rect.height() / h);
     let o = rect.center() - Vec2::new(w, h) * z * 0.5;
     let clip = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let map = |p: [f32; 2]| Pos2::new(o.x + p[0] * z, o.y + p[1] * z);
-    paint_raster(&clip, d, &map, 1.0, 0);
+    if let Some(r) = d.raster.as_ref().filter(|r| !r.is_blank()) {
+        let shown = (w * z * clip.ctx().pixels_per_point()).max(1.0);
+        let f = (r.w as f32 / shown).floor().clamp(1.0, 8.0) as u8;
+        let tint = if f > 1 { THUMB + f } else { 0 };
+        let id = raster_tex_id(clip.ctx(), r, tint);
+        paint_tex_quad(&clip, id, r.w, r.h, &map, 1.0);
+    }
     paint_drawing(&clip, d, &map, z, None, 1.0);
 }
 
@@ -740,6 +778,16 @@ fn is_convex(pts: &[Pos2]) -> bool {
 #[cfg(test)]
 mod texture_tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_pixels_are_the_average_of_each_block() {
+        // 3x2 píxeles reducidos a la mitad: el último bloque queda de un solo píxel de ancho.
+        let px = |v: u8| [v; 4];
+        let data: Vec<u8> = [px(0), px(100), px(200), px(100), px(200), px(100)].concat();
+        let (size, out) = downscaled(&data, 3, 2, 2);
+        assert_eq!(size, [2, 1]);
+        assert_eq!(out, [px(100), px(150)].concat());
+    }
 
     #[test]
     fn textures_over_the_cap_drop_the_least_recently_used() {

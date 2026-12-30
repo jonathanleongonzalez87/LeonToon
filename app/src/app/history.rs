@@ -5,9 +5,9 @@ use super::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Memoria que puede ocupar el historial. 512 MB son unos 60 trazos sobre capas de mapa de bits de 1920x1080 (8 MB cada
+/// Memoria que puede ocupar el historial. 256 MB son unos 30 trazos sobre capas de mapa de bits de 1920x1080 (8 MB cada
 /// uno); con dibujo vectorial no se llega y manda el tope de pasos.
-pub(super) const UNDO_BUDGET: usize = 512 << 20;
+pub(super) const UNDO_BUDGET: usize = 256 << 20;
 /// Tope de pasos, quepan o no.
 pub(super) const UNDO_STEPS: usize = 150;
 

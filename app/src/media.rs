@@ -188,13 +188,18 @@ pub fn parse_probe(json: &[u8]) -> Result<Info, String> {
     Ok(Info { duration, fps, width: side("width"), height: side("height"), has_audio: streams.iter().any(|s| s["codec_type"] == "audio"), video_start })
 }
 
+/// Sin ventana de consola (0x0800_0000) y con prioridad por debajo de lo normal (0x4000), para que los demás programas
+/// sigan respondiendo mientras ffmpeg trabaja.
+#[cfg(windows)]
+pub const FFMPEG_FLAGS: u32 = 0x0800_0000 | 0x0000_4000;
+
 fn command(exe: &Path) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // sin ventana de consola
+        c.creation_flags(FFMPEG_FLAGS);
     }
     c.stdin(Stdio::null());
     c
