@@ -1,6 +1,6 @@
 # Pendientes (14 de diciembre de 2026)
 
-Estado: versión **0.10.0** preparada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
+Estado: versión **0.10.1** preparada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
 
 Hecho en 0.5.0: pegar imágenes y selección de píxeles (mover, escalar, girar), capa sólida, reproducción y código de tiempo en las líneas de tiempo, capa Time Code, subtítulos del animatic, título del PDF.
 
