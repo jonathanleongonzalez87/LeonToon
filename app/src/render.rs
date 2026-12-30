@@ -156,6 +156,11 @@ fn render_scene_depth(p: &Project, frame: u32, scale: f32, transparent: bool, de
         let b = p.background;
         pm.fill(Color::from_rgba8(b[0], b[1], b[2], b[3]));
     }
+    // El look de la mesa (solo lo lleva la copia que se exporta): la luz bajo el dibujo y el grano encima.
+    let table = p.table.as_deref().filter(|_| !transparent);
+    if let Some(t) = table {
+        t.light_under(&mut pm, scale);
+    }
     let any_solo = p.layers.iter().any(|l| l.solo);
     for (li, layer) in p.layers.iter().enumerate().rev() {
         if p.collection_of(li).is_some() {
@@ -166,6 +171,9 @@ fn render_scene_depth(p: &Project, frame: u32, scale: f32, transparent: bool, de
         } else {
             draw_layer(&mut pm, p, li, frame, scale, any_solo, depth);
         }
+    }
+    if let Some(t) = table {
+        t.grain_over(&mut pm, scale, t.variant_at(p, frame));
     }
     Some(pm)
 }
@@ -655,11 +663,11 @@ fn search_dir(dir: &Path, exe: &str, depth: u32) -> Option<std::path::PathBuf> {
     dirs.into_iter().take(60).find_map(|d| search_dir(&d, exe, depth - 1))
 }
 
-/// Vídeo MP4 (H.264) de los fotogramas a..=b, usando ffmpeg.
-/// La orden de ffmpeg que une los fotogramas PNG de `dir` (y, si hay, el WAV de audio) en un MP4.
-pub fn video_command(ffmpeg: &Path, fps: u32, dir: &Path, audio: Option<&Path>, out: &Path) -> std::process::Command {
+/// La orden de ffmpeg que arma un MP4 con los fotogramas que le llegan por la entrada estándar (RGBA sin comprimir, de
+/// `size` píxeles) y, si hay, el WAV de audio.
+pub fn video_command(ffmpeg: &Path, fps: u32, size: (u32, u32), audio: Option<&Path>, out: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(ffmpeg);
-    cmd.args(["-y", "-loglevel", "error", "-framerate"]).arg(fps.to_string()).arg("-i").arg(dir.join("f_%05d.png"));
+    cmd.args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"]).arg(format!("{}x{}", size.0, size.1)).arg("-r").arg(fps.to_string()).args(["-i", "-"]);
     if let Some(wav) = audio {
         cmd.arg("-i").arg(wav);
     }
@@ -672,52 +680,119 @@ pub fn video_command(ffmpeg: &Path, fps: u32, dir: &Path, audio: Option<&Path>, 
 }
 
 /// Exporta los fotogramas a..=b a un MP4. Con `audio` (un WAV con la mezcla de ese tramo), el vídeo lleva sonido.
+/// ffmpeg escribe en un archivo aparte junto a `path`, que solo pasa a llamarse así si todo sale bien: si algo falla o
+/// se cancela, no queda nada a medias y el archivo que hubiera antes sigue como estaba.
 pub fn export_video(p: &Project, ffmpeg: &Path, path: &Path, a: u32, b: u32, scale: f32, audio: Option<&Path>, progress: Option<&Progress>) -> Result<u32, String> {
-    // Una carpeta de trabajo propia de cada exportación (dos exportaciones a la vez no se pisan).
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let tmp = std::env::temp_dir().join(format!("leontoon_video_{}_{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let part = path.with_extension(format!("parcial-{}-{}.mp4", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let result = encode_video(p, ffmpeg, &part, a, b, scale, audio, progress).and_then(|n| {
+        std::fs::rename(&part, path).map_err(|e| format!("No se pudo guardar el vídeo (¿está abierto en otro programa?): {e}"))?;
+        Ok(n)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    } else if let Some(pr) = progress {
+        pr.set(1.0);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_video(p: &Project, ffmpeg: &Path, out: &Path, a: u32, b: u32, scale: f32, audio: Option<&Path>, progress: Option<&Progress>) -> Result<u32, String> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
     let b = b.min(p.length - 1);
     let total = b.saturating_sub(a) + 1;
-    let mut n = 0;
-    if let Some(pr) = progress {
-        pr.set_phase("Dibujando los fotogramas");
-    }
-    // Dibujar es la mayor parte del trabajo (hasta el 90 %); codificar con ffmpeg es el resto. Si algo falla o se cancela, se limpia.
-    for f in a..=b {
-        let done = step(progress, n, total, 0.0, 0.9).and_then(|_| export_png_opts(p, f, scale, false, &tmp.join(format!("f_{:05}.png", n))));
-        if let Err(e) = done {
-            let _ = std::fs::remove_dir_all(&tmp);
-            return Err(e);
-        }
-        n += 1;
-    }
-    if let Some(pr) = progress {
-        if pr.cancelled() {
-            let _ = std::fs::remove_dir_all(&tmp);
-            return Err("Exportación cancelada".into());
-        }
-        pr.set(0.9);
-        pr.set_phase(if audio.is_some() { "Codificando el vídeo y el audio con ffmpeg" } else { "Codificando el vídeo con ffmpeg" });
-    }
-    let mut cmd = video_command(ffmpeg, p.fps, &tmp, audio, path);
+    let size = (((p.width as f32 * scale).round() as u32).max(1), ((p.height as f32 * scale).round() as u32).max(1));
+    let mut cmd = video_command(ffmpeg, p.fps, size, audio, out);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // sin ventana de consola
     }
-    let out = cmd.output().map_err(|e| format!("No se pudo iniciar ffmpeg: {e}"));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let out = out?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("ffmpeg falló: {}", err.lines().last().unwrap_or("error desconocido")));
-    }
+    let mut child = cmd.spawn().map_err(|e| format!("No se pudo iniciar ffmpeg: {e}"))?;
+    let (Some(mut stdin), Some(mut stderr)) = (child.stdin.take(), child.stderr.take()) else { return Err("No se pudo hablar con ffmpeg".into()) };
+    // Los errores se van leyendo aparte (si nadie los lee, ffmpeg se frena) y solo se guarda el final.
+    let errors = std::thread::spawn(move || {
+        let (mut tail, mut buf) = (Vec::new(), [0u8; 4096]);
+        while let Ok(n @ 1..) = stderr.read(&mut buf) {
+            tail.extend_from_slice(&buf[..n]);
+            tail.drain(..tail.len().saturating_sub(4096));
+        }
+        String::from_utf8_lossy(&tail).into_owned()
+    });
+    // Los fotogramas se escriben en otro hilo: así «Cancelar» responde aunque ffmpeg deje de leer. Uno en espera como mucho.
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
+    let writer = std::thread::spawn(move || {
+        for frame in rx {
+            if stdin.write_all(&frame).is_err() {
+                break;
+            }
+        }
+    });
+    let cancelled = || progress.map_or(false, |pr| pr.cancelled());
     if let Some(pr) = progress {
-        pr.set(1.0);
+        pr.set_phase("Dibujando y codificando el vídeo");
     }
-    Ok(n)
+    let drawn = || -> Result<(), String> {
+        for (n, f) in (a..=b).enumerate() {
+            step(progress, n as u32, total, 0.0, 0.9)?;
+            let mut data = render_frame_opts(p, f, scale, false).ok_or("No se pudo crear la imagen")?.take();
+            straight_alpha(&mut data);
+            loop {
+                match tx.try_send(data) {
+                    Ok(()) => break,
+                    // ffmpeg ya no lee (falló, o `-shortest` cortó al acabarse el audio): su salida dirá cuál fue.
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return Ok(()),
+                    Err(std::sync::mpsc::TrySendError::Full(d)) => data = d,
+                }
+                step(progress, n as u32, total, 0.0, 0.9)?;
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        Ok(())
+    };
+    let drawn = drawn();
+    drop(tx); // fin de la entrada: ffmpeg termina el archivo
+    if drawn.is_ok() {
+        if let Some(pr) = progress {
+            pr.set(0.9);
+            pr.set_phase(if audio.is_some() { "Terminando el vídeo y el audio con ffmpeg" } else { "Terminando el vídeo con ffmpeg" });
+        }
+    }
+    let status = loop {
+        if drawn.is_err() || cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err("Exportación cancelada".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(e) => {
+                let _ = child.kill();
+                break Err(format!("Se perdió el contacto con ffmpeg: {e}"));
+            }
+        }
+    };
+    let _ = writer.join();
+    let err = errors.join().unwrap_or_default();
+    drawn?;
+    if !status?.success() {
+        return Err(format!("ffmpeg falló: {}", err.trim().lines().last().unwrap_or("error desconocido")));
+    }
+    Ok(total)
+}
+
+/// El dibujo lleva el color premultiplicado por la transparencia; ffmpeg (como un PNG) lo quiere sin premultiplicar.
+fn straight_alpha(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4).filter(|px| px[3] != 255) {
+        let a = px[3] as u32;
+        for c in &mut px[..3] {
+            *c = if a == 0 { 0 } else { ((*c as u32 * 255 + a / 2) / a).min(255) as u8 };
+        }
+    }
 }
 
 /// Guarda píxeles RGBA (de la captura de la ventana) como PNG.

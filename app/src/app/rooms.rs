@@ -175,6 +175,35 @@ impl LeonApp {
         });
     }
 
+    /// Las casillas del look de la mesa en la sala Exportar. Cambiarlas se guarda con el proyecto.
+    pub(super) fn table_look_ui(&mut self, ui: &mut egui::Ui) {
+        let has_paper = self.active_paper().is_some();
+        let mut look = self.project.look_on();
+        ui.add_enabled_ui(has_paper, |ui| {
+            let r = ui.checkbox(&mut look, "Con el look de la mesa").on_hover_text("La hoja sale con el grano del papel y la luz de la mesa, como la ves con la vista al 100 %");
+            if r.changed() {
+                self.project.table_look = Some(look);
+                self.dirty = true;
+            }
+        });
+        let mut vary = self.project.vary_on();
+        ui.add_enabled_ui(look, |ui| {
+            let r = ui.checkbox(&mut vary, "Cambiar el papel con cada dibujo nuevo").on_hover_text("La fibra cambia cuando cambia cualquier dibujo que se ve. También se nota al reproducir");
+            if r.changed() {
+                self.project.vary_paper = Some(vary);
+                self.dirty = true;
+            }
+        });
+        if !has_paper {
+            muted(ui, "Para usarlas, elige un papel de estudio en la Mesa de luz.");
+        } else if look {
+            muted(ui, "Con el look, las imágenes pesan mucho más, sobre todo el GIF.");
+            if self.render_opts.transparent {
+                muted(ui, "Con fondo transparente, los PNG salen sin el look.");
+            }
+        }
+    }
+
     pub(super) fn render_room(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::default().inner_margin(egui::Margin::same(14)).show(ui, |ui| {
@@ -202,6 +231,7 @@ impl LeonApp {
                     ui.end_row();
                 });
                 ui.checkbox(&mut o.transparent, "Fondo transparente (PNG)");
+                self.table_look_ui(ui);
                 ui.horizontal_wrapped(|ui| {
                     if pill(ui, "Usar el rango de reproducción", false).clicked() {
                         if let Some((a, b)) = self.project.range {

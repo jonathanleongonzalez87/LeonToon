@@ -285,3 +285,102 @@ fn an_unchanged_project_is_not_copied_again() {
     }
     assert!(copy.exists(), "si la copia desaparece, se vuelve a hacer");
 }
+
+// ---------- Exportar con el look de la mesa ----------
+
+/// Un proyecto pequeño sobre un papel de estudio.
+fn on_paper() -> Project {
+    let mut p = marked(24);
+    let [r, g, b] = crate::paper::PAPERS[8].rgb;
+    p.background = [r, g, b, 255];
+    p
+}
+
+#[test]
+fn the_table_look_is_on_by_default_only_with_a_studio_paper_and_the_project_remembers_it() {
+    let mut p = marked(24);
+    assert!(!p.look_on() && !p.vary_on(), "sin papel de estudio, apagadas");
+    p = on_paper();
+    assert!(p.look_on() && p.vary_on(), "con papel, encendidas");
+    let plain = serde_json::to_string(&p).unwrap();
+    assert!(!plain.contains("table_look") && !plain.contains("vary_paper"), "sin tocarlas, el archivo queda como antes");
+    p.vary_paper = Some(false);
+    let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert!(back.look_on() && !back.vary_on());
+    p.table_look = Some(false);
+    p.vary_paper = None;
+    let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert!(!back.look_on() && !back.vary_on(), "la segunda depende de la primera");
+}
+
+#[test]
+fn undo_does_not_change_the_export_checkboxes() {
+    let mut app = app();
+    app.project = on_paper();
+    app.checkpoint();
+    app.project.table_look = Some(false);
+    app.do_undo();
+    assert_eq!(app.project.table_look, Some(false));
+    app.do_redo();
+    assert_eq!(app.project.table_look, Some(false));
+}
+
+#[test]
+fn the_exported_sheet_carries_the_grain_and_light_unless_it_is_transparent_or_unchecked() {
+    let mut app = app();
+    app.project = on_paper();
+    let plain = crate::render::render_frame(&app.project, 0, 1.0).unwrap();
+    let mut root = app.project.root_clone();
+    root.table = app.table_look(&root);
+    let look = crate::render::render_frame(&root, 0, 1.0).unwrap();
+    assert_eq!((look.width(), look.height()), (64, 36), "recortada al tamaño del proyecto");
+    assert_ne!(look.data(), plain.data());
+    assert!(look.pixels().iter().all(|p| p.alpha() == 255));
+    // Con fondo transparente no se aplica.
+    let t = crate::render::render_frame_opts(&root, 0, 1.0, true).unwrap();
+    assert!(t.pixels().iter().all(|p| p.alpha() == 0));
+    app.project.table_look = Some(false);
+    assert!(app.table_look(&app.project).is_none());
+    // Sin papel de estudio tampoco, aunque se hubiera marcado.
+    app.project = marked(24);
+    app.project.table_look = Some(true);
+    assert!(app.table_look(&app.project).is_none());
+}
+
+#[test]
+fn the_grain_stays_visible_along_the_whole_scale_slider_and_follows_its_intensity() {
+    let mut app = app();
+    app.project = on_paper();
+    app.project.layers[0].visible = false;
+    assert_eq!(app.paper_intensity, 35.0, "empieza suave");
+    // Cuánto varía la hoja exportada (la luz es la misma en todas: la diferencia es el grano).
+    let shot = |app: &LeonApp| {
+        let mut root = app.project.root_clone();
+        root.table = app.table_look(&root);
+        crate::render::render_frame(&root, 0, 1.0).unwrap()
+    };
+    let spread = |pm: &tiny_skia::Pixmap| {
+        let n = pm.pixels().len() as f32;
+        let mean = pm.pixels().iter().map(|p| p.green() as f32).sum::<f32>() / n;
+        (pm.pixels().iter().map(|p| (p.green() as f32 - mean).powi(2)).sum::<f32>() / n).sqrt()
+    };
+    app.light_amt = 0.0;
+    app.paper_intensity = 100.0;
+    let at: Vec<tiny_skia::Pixmap> = [40.0, 70.0, 100.0]
+        .into_iter()
+        .map(|s| {
+            app.paper_scale = s;
+            shot(&app)
+        })
+        .collect();
+    let full = spread(&at[2]);
+    assert!(at.iter().all(|pm| spread(pm) > full * 0.7), "{:?}", at.iter().map(spread).collect::<Vec<_>>());
+    assert!(at[0].data() != at[1].data() && at[1].data() != at[2].data(), "el deslizador se nota");
+    app.paper_intensity = 35.0;
+    let soft = spread(&shot(&app));
+    assert!(soft > 0.0 && soft < full * 0.6, "{soft} frente a {full}");
+    app.paper_intensity = 150.0;
+    assert!(spread(&shot(&app)) > full * 1.2);
+    app.paper_intensity = 0.0;
+    assert!(spread(&shot(&app)) < 0.5);
+}
