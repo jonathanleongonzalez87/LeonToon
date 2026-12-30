@@ -213,9 +213,13 @@ fn draw_precomp(pm: &mut Pixmap, p: &Project, li: usize, frame: u32, scale: f32,
         return Some(());
     }
     let Some(comp) = layer.precomp.and_then(|id| p.comp(id)) else { return Some(()) };
-    let local = frame.saturating_sub(layer.in_f);
+    let mut local = frame.saturating_sub(layer.in_f);
     if local >= comp.length {
-        return Some(());
+        // Un plano del storyboard alargado en la línea de tiempo sostiene su último cuadro; otra precomposición se acaba.
+        if !comp.panel {
+            return Some(());
+        }
+        local = comp.length.saturating_sub(1);
     }
     let mut sub = p.shell();
     sub.layers = comp.layers.clone();
