@@ -344,7 +344,7 @@ impl LeonApp {
     pub(super) fn safety_dialogs(&mut self, ctx: &egui::Context) {
         if self.safety.offer_recovery {
             let mut choice = None;
-            dialogui::window(ctx, "Recuperar tu trabajo", None, |w| w, |ui| {
+            dialogui::window(ctx, "Recuperar tu trabajo", None, |ui| {
                     ui.label("La última vez LeonToon se cerró de forma inesperada.");
                     ui.label("Hay una copia automática con tu trabajo más reciente.");
                     ui.add_space(8.0);
@@ -372,7 +372,7 @@ impl LeonApp {
         if let Some(path) = self.safety.damaged.clone() {
             let mut choice = None;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            dialogui::window(ctx, "No se pudo abrir el proyecto", None, |w| w, |ui| {
+            dialogui::window(ctx, "No se pudo abrir el proyecto", None, |ui| {
                     ui.label(format!("«{name}» está dañado o no se puede leer."));
                     ui.label("Hay una copia de la versión anterior. Se abre sin tocar el archivo dañado.");
                     ui.add_space(8.0);
@@ -394,7 +394,7 @@ impl LeonApp {
         }
         if let Some(msg) = self.safety.crash.clone() {
             let mut close = false;
-            dialogui::window(ctx, "Algo salió mal", None, |w| w, |ui| {
+            dialogui::window(ctx, "Algo salió mal", None, |ui| {
                     ui.label("LeonToon encontró un error interno, pero tu trabajo está a salvo.");
                     if let Some(p) = &self.safety.crash_saved {
                         ui.label(format!("Se guardó una copia de emergencia en:\n{}", p.display()));

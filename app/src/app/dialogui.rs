@@ -20,17 +20,22 @@ pub(super) fn frame() -> egui::Frame {
         .shadow(egui::Shadow { offset: [0, 12], blur: 36, spread: 4, color: Color32::from_black_alpha(170) })
 }
 
-/// Ventana centrada, de tamaño fijo y con el estilo común. `place` la cambia (otra posición, redimensionable…).
-/// Con `open`, la cabecera lleva la X de cerrar.
-pub(super) fn window(
-    ctx: &egui::Context,
-    title: &str,
-    open: Option<&mut bool>,
-    place: impl FnOnce(egui::Window<'static>) -> egui::Window<'static>,
-    add: impl FnOnce(&mut egui::Ui),
-) {
-    let w = egui::Window::new(title.to_string()).title_bar(false).collapsible(false).resizable(false).frame(frame()).anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
-    place(w).show(ctx, |ui| contents(ui, title, open, add));
+/// Diálogo centrado con el estilo común. Es modal: mientras está abierto, el resto del programa no recibe clics y Tab
+/// recorre solo sus opciones. Con `open`, la cabecera lleva la X de cerrar y Esc también lo cierra.
+pub(super) fn window(ctx: &egui::Context, title: &str, mut open: Option<&mut bool>, add: impl FnOnce(&mut egui::Ui)) {
+    let id = egui::Id::new(("dialogo", title));
+    let shown = egui::Modal::new(id).frame(frame()).show(ctx, |ui| contents(ui, title, open.as_deref_mut(), add));
+    if let Some(open) = open {
+        if shown.is_top_modal && !shown.any_popup_open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            *open = false;
+        }
+    }
+}
+
+/// Aviso en una esquina que no bloquea el programa (el avance de un trabajo en marcha).
+pub(super) fn floating(ctx: &egui::Context, title: &str, offset: [f32; 2], add: impl FnOnce(&mut egui::Ui)) {
+    let w = egui::Window::new(title.to_string()).title_bar(false).collapsible(false).resizable(false).frame(frame()).anchor(Align2::RIGHT_BOTTOM, offset);
+    w.show(ctx, |ui| contents(ui, title, None, add));
 }
 
 /// Cabecera y contenido de una ventana ya abierta (la usa también la ventana modal).
@@ -62,5 +67,36 @@ pub(super) fn contents(ui: &mut egui::Ui, title: &str, open: Option<&mut bool>, 
         if resp.clicked() {
             *open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_only_moves_between_the_buttons_of_the_open_dialog() {
+        let ctx = egui::Context::default();
+        super::icons::setup_style(&ctx);
+        let mut outside = egui::Id::NULL;
+        let mut inside = Vec::new();
+        let mut focused = Vec::new();
+        for frame in 0..10 {
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
+            if frame >= 2 {
+                input.events.push(egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+            }
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| outside = ui.button("fuera").id);
+                window(ctx, "Prueba", None, |ui| {
+                    inside = vec![ui.button("uno").id, ui.button("dos").id];
+                });
+            });
+            if frame >= 3 {
+                focused.extend(ctx.memory(|m| m.focused()));
+            }
+        }
+        assert!(!focused.is_empty() && focused.iter().all(|f| inside.contains(f) && *f != outside), "{focused:?}");
+        assert!(inside.iter().all(|b| focused.contains(b)), "Tab recorre las dos opciones");
     }
 }

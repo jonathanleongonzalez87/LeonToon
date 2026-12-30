@@ -218,7 +218,7 @@ impl LeonApp {
         if let Some(ui) = &mut self.abr_import {
             let mut go = false;
             let mut cancel = false;
-            dialogui::window(ctx, "Importar pinceles .abr", None, |w| w, |ui_| {
+            dialogui::window(ctx, "Importar pinceles .abr", None, |ui_| {
                 ui_.set_width(420.0);
                 let a = &ui.abr;
                 ui_.label(RichText::new(format!("{} · ABR versión {}.{}", ui.file_name, a.version.0, a.version.1)).color(MU));
@@ -264,7 +264,7 @@ impl LeonApp {
             let mut go = false;
             let mut cancel = false;
             let cur = self.brush_preset.clone();
-            dialogui::window(ctx, "Exportar pinceles .abr", None, |w| w, |ui| {
+            dialogui::window(ctx, "Exportar pinceles .abr", None, |ui| {
                 ui.set_width(400.0);
                 ui.label("Qué pinceles van al archivo:");
                 ui.add_enabled_ui(cur.is_some(), |ui| {
@@ -298,7 +298,7 @@ impl LeonApp {
         // ---- Informe ----
         if let Some(r) = &self.abr_report {
             let mut close = false;
-            dialogui::window(ctx, &r.title, None, |w| w.resizable(true), |ui| {
+            dialogui::window(ctx, &r.title, None, |ui| {
                 ui.set_width(460.0);
                 for g in &r.general {
                     ui.label(RichText::new(g).size(12.0).color(TX));

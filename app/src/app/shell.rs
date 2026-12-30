@@ -29,6 +29,8 @@ pub(super) fn hover_button(ui: &mut egui::Ui, button: egui::Button<'_>, fill: Co
         state.weak_bg_fill = hover;
         state.bg_stroke = stk(1.0, ACCENT2);
     }
+    // Borde blanco: el botón elegido con Tab (o que se está pulsando) se distingue también si ya era naranja.
+    w.active.bg_stroke = stk(2.0, Color32::WHITE);
     let resp = ui.add(button);
     ui.visuals_mut().widgets = old;
     resp

@@ -419,7 +419,7 @@ impl LeonApp {
     fn other_video_window(&mut self, ctx: &egui::Context) {
         let Some((old, path)) = &self.video.other else { return };
         let (mut yes, mut no) = (false, false);
-        dialogui::window(ctx, "Es otro video", None, |w| w, |ui| {
+        dialogui::window(ctx, "Es otro video", None, |ui| {
             ui.set_max_width(420.0);
             ui.label(format!("«{}» no es el mismo archivo que el video «{}» de la capa.", file_name(path), old.name));
             ui.label("Si lo usas, se prepara de nuevo y las capas pasan a mostrarlo (Deshacer vuelve atrás). Si no tiene sonido, la capa de audio queda vacía; si lo tiene y este no, se añade su capa.");
@@ -469,7 +469,7 @@ impl LeonApp {
     fn empty_cache_window(&mut self, ctx: &egui::Context) {
         let Some(e) = &self.video.emptying else { return };
         let (mut yes, mut no) = (false, false);
-        dialogui::window(ctx, "Vaciar caché de video", None, |w| w, |ui| {
+        dialogui::window(ctx, "Vaciar caché de video", None, |ui| {
             ui.set_max_width(440.0);
             ui.label(format!("La caché ocupa {}.", size_text(e.used)));
             if e.trash > 0 {
@@ -606,7 +606,7 @@ impl LeonApp {
     fn missing_tool_window(&mut self, ctx: &egui::Context) {
         let Some(why) = self.video.missing_tool.clone() else { return };
         let (mut search, mut close) = (false, false);
-        dialogui::window(ctx, "Falta un programa gratuito", None, |w| w, |ui| {
+        dialogui::window(ctx, "Falta un programa gratuito", None, |ui| {
             ui.set_max_width(420.0);
             ui.label("Para importar video hace falta ffmpeg. Instálalo escribiendo esto en una terminal de Windows:");
             ui.add_space(4.0);
@@ -644,7 +644,7 @@ impl LeonApp {
     fn video_notices(&mut self, ctx: &egui::Context) {
         if let Some(n) = &self.video.notice {
             let mut close = false;
-            dialogui::window(ctx, "Video", None, |w| w, |ui| {
+            dialogui::window(ctx, "Video", None, |ui| {
                 ui.set_max_width(420.0);
                 ui.label(&n.text);
                 ui.horizontal(|ui| {
@@ -662,7 +662,7 @@ impl LeonApp {
         }
         if !self.video.problems.is_empty() {
             let mut close = false;
-            dialogui::window(ctx, "Videos del proyecto", None, |w| w.anchor(Align2::CENTER_CENTER, [0.0, -60.0]), |ui| {
+            dialogui::window(ctx, "Videos del proyecto", None, |ui| {
                 ui.set_max_width(440.0);
                 for p in &self.video.problems {
                     ui.label(format!("• {p}"));
@@ -675,7 +675,7 @@ impl LeonApp {
             }
         }
         if let (Some(name), Some(regen)) = (&self.video.preparing, &self.video.regen) {
-            dialogui::window(ctx, "Preparando video", None, |w| w.anchor(Align2::RIGHT_BOTTOM, [-12.0, -34.0]), |ui| {
+            dialogui::floating(ctx, "Preparando video", [-12.0, -34.0], |ui| {
                 ui.set_width(280.0);
                 ui.label(format!("«{name}»"));
                 ui.add(egui::ProgressBar::new(regen.progress.get()).show_percentage().animate(true).desired_height(14.0));

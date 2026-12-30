@@ -456,7 +456,7 @@ impl LeonApp {
     pub(super) fn pdf_dialog_window(&mut self, ctx: &egui::Context) {
         let Some(mut title) = self.pdf_dialog.take() else { return };
         let (mut go, mut cancel) = (false, false);
-        dialogui::window(ctx, "Exportar storyboard a PDF", None, |w| w, |ui| {
+        dialogui::window(ctx, "Exportar storyboard a PDF", None, |ui| {
             ui.label("Título (sale en la cabecera de cada página):");
             let r = ui.add(egui::TextEdit::singleline(&mut title).desired_width(320.0));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
