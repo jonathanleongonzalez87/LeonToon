@@ -473,18 +473,62 @@ fn mp4_export_works_when_ffmpeg_is_installed() {
     let n = render::export_video(&p, &ffmpeg, &path, 0, 5, 0.25, None, None).unwrap();
     assert_eq!(n, 6);
     assert!(std::fs::metadata(&path).map_or(false, |m| m.len() > 500), "el MP4 está vacío");
+    // Los colores llegan en su orden: se saca el primer cuadro y la línea roja sigue roja (y la azul, azul).
+    let png = dir.join("cuadro.png");
+    assert!(std::process::Command::new(&ffmpeg).arg("-i").arg(&path).args(["-frames:v", "1"]).arg(&png).output().unwrap().status.success());
+    let pm = tiny_skia::Pixmap::load_png(&png).unwrap();
+    let (red, blue) = (px(&pm, 600.0, 200.0, 0.25), px(&pm, 600.0, 500.0, 0.25));
+    assert!(red[0] > 180 && red[2] < 90 && blue[2] > 150 && blue[0] < 90, "{red:?} {blue:?}");
+    finish(&dir);
+}
+
+#[test]
+fn a_failed_or_cancelled_mp4_leaves_nothing_behind_and_keeps_the_previous_file() {
+    let Some(ffmpeg) = render::find_ffmpeg() else {
+        eprintln!("ffmpeg no está instalado en este equipo: se omite la prueba de fallo y cancelación del MP4");
+        return;
+    };
+    let dir = temp_dir("mp4falla");
+    let p = export_project();
+    // ffmpeg muere al empezar (no puede crear la salida) mientras se le siguen mandando fotogramas grandes: no se traba.
+    let bad = dir.join("no_existe").join("v.mp4");
+    let e = render::export_video(&p, &ffmpeg, &bad, 0, 11, 1.0, None, None).unwrap_err();
+    assert!(e.starts_with("ffmpeg falló"), "{e}");
+    // Cancelar a mitad: se detiene ffmpeg, no queda nada a medias y el vídeo anterior sigue igual.
+    let path = dir.join("v.mp4");
+    std::fs::write(&path, b"el de antes").unwrap();
+    let mut long = export_project();
+    long.length = 2000;
+    let progress = std::sync::Arc::new(render::Progress::default());
+    let pr = progress.clone();
+    let watcher = std::thread::spawn(move || {
+        while pr.get() == 0.0 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        pr.cancel();
+    });
+    let r = render::export_video(&long, &ffmpeg, &path, 0, 1999, 0.5, None, Some(&progress));
+    watcher.join().unwrap();
+    assert_eq!(r.unwrap_err(), "Exportación cancelada");
+    assert_eq!(std::fs::read(&path).unwrap(), b"el de antes");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "sin archivos parciales");
+    // Y si sale bien, sustituye al anterior.
+    render::export_video(&p, &ffmpeg, &path, 0, 2, 0.25, None, None).unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() > 500);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     finish(&dir);
 }
 
 #[test]
 fn the_ffmpeg_command_adds_the_audio_input_and_codec_only_when_there_is_audio() {
     let args = |audio: Option<&Path>| -> Vec<String> {
-        render::video_command(Path::new("ffmpeg"), 24, Path::new("tmp"), audio, Path::new("out.mp4")).get_args().map(|a| a.to_string_lossy().to_string()).collect()
+        render::video_command(Path::new("ffmpeg"), 24, (64, 36), audio, Path::new("out.mp4")).get_args().map(|a| a.to_string_lossy().to_string()).collect()
     };
     let sin = args(None);
     assert!(!sin.iter().any(|a| a == "aac") && sin.iter().filter(|a| *a == "-i").count() == 1);
     let con = args(Some(Path::new("mezcla.wav")));
     assert_eq!(con.iter().filter(|a| *a == "-i").count(), 2, "imagen y audio como entradas");
+    assert!(sin.windows(2).any(|w| w == ["-f", "rawvideo"]) && sin.windows(2).any(|w| w == ["-s", "64x36"]) && sin.windows(2).any(|w| w == ["-i", "-"]), "los fotogramas entran por la tubería");
     assert!(con.iter().any(|a| a.ends_with("mezcla.wav")));
     assert!(con.windows(2).any(|w| w == ["-c:a", "aac"]) && con.iter().any(|a| a == "-shortest"));
     assert_eq!(con.last().map(String::as_str), Some("out.mp4"), "el archivo de salida va al final");

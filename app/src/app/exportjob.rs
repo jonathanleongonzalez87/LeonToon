@@ -119,7 +119,8 @@ fn run(kind: ExportKind, root: &Project, a: u32, b: u32, scale: f32, transparent
         Ok((title, what)) => Outcome { ok: true, title, detail: format!("{what} · {} · tardó {secs:.1} s", human_size(file_size(&target))), path: Some(target) },
         Err(e) => {
             // Un archivo a medias no sirve: se quita (las carpetas de fotogramas se dejan, por si algo de lo hecho sirve).
-            if target.is_file() {
+            // El MP4 se arma aparte y no toca `target` si falla.
+            if !sound && target.is_file() {
                 let _ = std::fs::remove_file(&target);
             }
             let cancelled = progress.cancelled();
