@@ -1240,3 +1240,28 @@ fn manual_check_of_a_real_storyboard_export() {
         crate::render::render_frame(&p, f, 0.25).unwrap().save_png(Path::new(&dir).join(format!("cuadro{i}.png"))).unwrap();
     }
 }
+
+#[test]
+fn several_storyboard_panels_move_duplicate_delete_and_change_together() {
+    let mut p = Project::blank(64, 36, 24, 8);
+    p.storyboard = (1..=6).map(crate::model::Panel::new).collect();
+    for (i, pn) in p.storyboard.iter_mut().enumerate() {
+        pn.title = ["a", "b", "c", "d", "e", "f"][i].into();
+    }
+    let names = |p: &Project| p.storyboard.iter().map(|x| x.title.replace(" copia", "'")).collect::<String>();
+    // Discontinuos juntos delante del primero, y de vuelta al final.
+    assert_eq!((p.move_panels(&[2, 4], 0), names(&p)), (vec![0, 1], "ceabdf".into()));
+    assert_eq!((p.move_panels(&[0, 1], 6), names(&p)), (vec![4, 5], "abdfce".into()));
+    assert_eq!((p.step_panels(&[0, 2], false), names(&p)), (vec![0, 1], "adbfce".into()));
+    assert_eq!((p.step_panels(&[0, 1], true), names(&p)), (vec![1, 2], "badfce".into()));
+    assert_eq!((p.duplicate_panels(&[1, 3]), names(&p)), (vec![2, 5], "baa'dff'ce".into()));
+    assert!(p.remove_panels(&[2, 5]));
+    assert_eq!(names(&p), "badfce");
+    let before = p.storyboard[0].clone();
+    p.storyboard[0].dur = 7.0;
+    p.storyboard[0].action = "corre".into();
+    p.storyboard[0].title = "z".into();
+    p.spread_panel_changes(0, &before, &[0, 2]);
+    assert_eq!((p.storyboard[2].dur, p.storyboard[2].action.as_str(), names(&p).as_str()), (7.0, "corre", "zadfce"));
+    assert_ne!(p.storyboard[1].dur, 7.0);
+}

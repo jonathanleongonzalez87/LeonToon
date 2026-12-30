@@ -35,6 +35,85 @@ fn badge_paint(painter: &egui::Painter, badge: Rect, label: &str, size: f32, hov
 }
 
 impl LeonApp {
+    /// Los planos elegidos, de menor a mayor. Si algo cambió el plano actual sin Mayús ni Ctrl, es solo ese.
+    pub(super) fn sb_selected(&self) -> Vec<usize> {
+        let n = self.project.storyboard.len();
+        if self.sb_multi.contains(&self.sb_sel) {
+            self.sb_multi.iter().copied().filter(|&i| i < n).collect()
+        } else if self.sb_sel < n {
+            vec![self.sb_sel]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Clic en un plano: solo lo elige; con Mayús, el rango desde el actual; con Ctrl, lo añade o lo quita.
+    pub(super) fn sb_click(&mut self, i: usize, shift: bool, command: bool) {
+        let mut set: std::collections::BTreeSet<usize> = self.sb_selected().into_iter().collect();
+        if shift {
+            if !command {
+                set.clear();
+            }
+            set.extend(self.sb_sel.min(i)..=self.sb_sel.max(i));
+        } else if command {
+            if !set.remove(&i) {
+                set.insert(i);
+                self.sb_sel = i;
+            } else if let Some(&other) = set.iter().next() {
+                if i == self.sb_sel {
+                    self.sb_sel = other;
+                }
+            } else {
+                set.insert(i);
+            }
+        } else {
+            set.clear();
+            self.sb_sel = i;
+        }
+        self.sb_multi = set;
+    }
+
+    fn sb_select_all_of(&mut self, sel: &[usize]) {
+        if let Some(&first) = sel.first() {
+            if !sel.contains(&self.sb_sel) {
+                self.sb_sel = first;
+            }
+            self.sb_multi = sel.iter().copied().collect();
+        }
+    }
+
+    /// Soltar el plano arrastrado `from` sobre `to`: si era uno de varios elegidos, van todos juntos.
+    fn sb_drop(&mut self, from: usize, to: usize) {
+        let sel = self.sb_selected();
+        if from == to || (sel.contains(&from) && sel.contains(&to)) {
+            return;
+        }
+        let block = if sel.contains(&from) { sel } else { vec![from] };
+        self.checkpoint();
+        let now = self.project.move_panels(&block, if to < from { to } else { to + 1 });
+        self.sb_sel = now[0];
+        self.sb_multi = now.into_iter().collect();
+    }
+
+    fn sb_duplicate(&mut self) {
+        let sel = self.sb_selected();
+        self.checkpoint();
+        let made = self.project.duplicate_panels(&sel);
+        if let Some(&first) = made.first() {
+            self.sb_sel = first;
+            self.sb_multi = made.into_iter().collect();
+        }
+    }
+
+    fn sb_delete(&mut self) {
+        let sel = self.sb_selected();
+        self.checkpoint();
+        if self.project.remove_panels(&sel) {
+            self.sb_sel = sel[0].saturating_sub(1);
+            self.sb_multi.clear();
+        }
+    }
+
     pub(super) fn storyboard_room(&mut self, ui: &mut egui::Ui) {
         self.sb_sel = self.sb_sel.min(self.project.storyboard.len().saturating_sub(1));
         if self.project.storyboard.is_empty() {
@@ -67,16 +146,10 @@ impl LeonApp {
                 }
                 let has = !self.project.storyboard.is_empty();
                 if pill(ui, "Duplicar", false).clicked() && has {
-                    self.checkpoint();
-                    if let Some(j) = self.project.duplicate_panel(self.sb_sel) {
-                        self.sb_sel = j;
-                    }
+                    self.sb_duplicate();
                 }
                 if pill(ui, "Eliminar", false).clicked() && has {
-                    self.checkpoint();
-                    if self.project.remove_panel(self.sb_sel) {
-                        self.sb_sel = self.sb_sel.saturating_sub(1);
-                    }
+                    self.sb_delete();
                 }
                 if pill(ui, "Usar fotograma actual", false)
                     .on_hover_text("Copia lo que se ve en el fotograma actual de la escena dentro del plano")
@@ -192,14 +265,17 @@ impl LeonApp {
                             if bresp.hovered() {
                                 bresp.clone().on_hover_text("Clic: abrir el plano · arrastrar: reordenar");
                             }
+                            let picking = ui.input(|i| i.modifiers.shift || i.modifiers.command);
                             if bresp.clicked() {
                                 *select = Some(i);
-                                *open = Some(i);
+                                if !picking {
+                                    *open = Some(i);
+                                }
                             }
                             if bresp.drag_started() {
                                 self.sb_drag = Some(i);
                             }
-                            if drawing_tool {
+                            if drawing_tool && !(picking && self.sb_live.is_none()) {
                                 let ctx = ui.ctx().clone();
                                 let on_thumb = !bresp.hovered() && !bresp.dragged();
                                 if tresp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_down()) && on_thumb {
@@ -216,7 +292,7 @@ impl LeonApp {
                                 } else if self.sb_live == Some(i) {
                                     self.end_panel_stroke();
                                 }
-                                if tresp.clicked() || tresp.drag_started() {
+                                if tresp.clicked() {
                                     *select = Some(i);
                                 }
                             } else {
@@ -276,7 +352,8 @@ impl LeonApp {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
                     for i in row..(row + per_row).min(total) {
-                        let on = i == self.sb_sel;
+                        let on = self.sb_selected().contains(&i);
+                        let before = self.project.storyboard[i].clone();
                         let frame = egui::Frame::default()
                             .fill(BG3)
                             .corner_radius(6.0)
@@ -301,6 +378,10 @@ impl LeonApp {
                                 }
                             }
                         }));
+                        if on {
+                            let sel = self.sb_selected();
+                            self.project.spread_panel_changes(i, &before, &sel);
+                        }
                         if card.response.contains_pointer() && self.sb_drag.is_some() && ui.input(|i| i.pointer.any_released()) {
                             drop_on = Some(i);
                         }
@@ -315,18 +396,14 @@ impl LeonApp {
             });
         });
         if let (Some(from), Some(to)) = (self.sb_drag, drop_on) {
-            if from != to {
-                self.checkpoint();
-                let p = self.project.storyboard.remove(from);
-                self.project.storyboard.insert(to, p);
-                self.sb_sel = to;
-            }
+            self.sb_drop(from, to);
         }
         if ui.input(|i| i.pointer.any_released()) {
             self.sb_drag = None;
         }
         if let Some(i) = select {
-            self.sb_sel = i;
+            let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+            self.sb_click(i, shift, command);
         }
         if let Some(i) = open {
             self.open_panel(i);
@@ -728,29 +805,25 @@ impl LeonApp {
                     self.sb_sel = at;
                 }
                 if pill(ui, "Duplicar", false).clicked() && n > 0 {
-                    self.checkpoint();
-                    if let Some(j) = self.project.duplicate_panel(i) {
-                        self.sb_sel = j;
-                    }
+                    self.sb_duplicate();
                 }
                 if pill(ui, "Dividir", false).on_hover_text("Parte el plano en dos por la cabeza de reproducción (clic en la regla o en el plano)").clicked() && n > 0 {
                     self.split_panel(i);
                 }
                 if pill(ui, "Eliminar", false).clicked() && n > 0 {
-                    self.checkpoint();
-                    if self.project.remove_panel(i) {
-                        self.sb_sel = i.saturating_sub(1);
-                    }
+                    self.sb_delete();
                 }
                 if pill(ui, "◀ Mover", false).on_hover_text("Intercambia el plano con el anterior").clicked() && i > 0 {
                     self.checkpoint();
-                    self.project.storyboard.swap(i, i - 1);
+                    let now = self.project.step_panels(&self.sb_selected(), false);
                     self.sb_sel = i - 1;
+                    self.sb_select_all_of(&now);
                 }
                 if pill(ui, "Mover ▶", false).on_hover_text("Intercambia el plano con el siguiente").clicked() && i + 1 < n {
                     self.checkpoint();
-                    self.project.storyboard.swap(i, i + 1);
+                    let now = self.project.step_panels(&self.sb_selected(), true);
                     self.sb_sel = i + 1;
+                    self.sb_select_all_of(&now);
                 }
                 if self.project.layers.iter().any(|l| l.kind == LayerKind::Audio) {
                     if pill(ui, "Dividir audio", false).on_hover_text("Corta el audio elegido por la cabeza de reproducción en dos capas").clicked() {
@@ -1008,7 +1081,7 @@ impl LeonApp {
                 let cwid = (dur * pps).max(10.0);
                 let r = Rect::from_min_size(Pos2::new(x, top), Vec2::new(cwid, clip_h));
                 bounds.push((r.min.x, r.max.x));
-                let on = i == self.sb_sel;
+                let on = self.sb_selected().contains(&i);
                 painter.rect_filled(r.shrink(1.0), 4.0, BG3);
                 let (avail_w, avail_h) = ((cwid - 10.0).max(6.0), (clip_h - 26.0).max(10.0));
                 let tw = (avail_h * w / h).min(avail_w);
@@ -1031,7 +1104,9 @@ impl LeonApp {
                 }
                 if er.drag_started() {
                     resize_start = true;
-                    select = Some(i);
+                    if !on {
+                        select = Some(i);
+                    }
                 }
                 if er.dragged() {
                     if let Some(pp) = er.interact_pointer_pos() {
@@ -1049,7 +1124,9 @@ impl LeonApp {
                     open = Some(i);
                 }
                 if br.drag_started() {
-                    select = Some(i);
+                    if !on {
+                        select = Some(i);
+                    }
                     self.sbt_drag = Some(i);
                 }
                 // Pista de cámara: una barra por plano con una clave al principio y otra al final si tiene movimiento.
@@ -1216,18 +1293,29 @@ impl LeonApp {
         }
         self.apply_audio_edits(a_move, a_trim_in, a_trim_out);
         if let Some(i) = select {
-            self.sb_sel = i;
+            let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+            self.sb_click(i, shift, command);
         }
         if resize_start {
             self.checkpoint();
         }
         if let Some((i, d)) = resize {
-            self.project.storyboard[i].dur = d;
+            let sel = self.sb_selected();
+            for k in if sel.contains(&i) { sel } else { vec![i] } {
+                self.project.storyboard[k].dur = d;
+            }
         }
         if let Some((i, name)) = trans_set {
             self.checkpoint();
-            self.project.storyboard[i].trans = name.to_string();
-            self.sb_sel = i;
+            let sel = self.sb_selected();
+            if sel.contains(&i) {
+                for k in sel {
+                    self.project.storyboard[k].trans = name.to_string();
+                }
+            } else {
+                self.project.storyboard[i].trans = name.to_string();
+                self.sb_sel = i;
+            }
         }
         if let Some(i) = cam_toggle {
             self.checkpoint();
@@ -1236,12 +1324,14 @@ impl LeonApp {
             self.sb_sel = i;
         }
         if let Some((from, to)) = drop_to {
-            let dest = if to > from { to - 1 } else { to };
-            if dest != from {
+            let sel = self.sb_selected();
+            let block = if sel.contains(&from) { sel } else { vec![from] };
+            // Soltar donde ya está no cambia nada.
+            if block.len() > 1 || (to != from && to != from + 1) {
                 self.checkpoint();
-                let p = self.project.storyboard.remove(from);
-                self.project.storyboard.insert(dest, p);
-                self.sb_sel = dest;
+                let now = self.project.move_panels(&block, to);
+                self.sb_sel = now[0];
+                self.sb_multi = now.into_iter().collect();
             }
         }
         if ui.input(|i| i.pointer.any_released()) {
@@ -1266,7 +1356,7 @@ impl LeonApp {
         egui::ScrollArea::vertical().id_salt("sb_column").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(4.0);
             for i in 0..n {
-                let on = i == self.sb_sel;
+                let on = self.sb_selected().contains(&i);
                 let frame = egui::Frame::default().fill(BG3).corner_radius(6.0).inner_margin(egui::Margin::same(6)).stroke(stk(2.0, if on { ACCENT } else { BG3 }));
                 let card = frame.show(ui, |ui| {
                     ui.set_width(cw);
@@ -1290,18 +1380,14 @@ impl LeonApp {
             }
         });
         if let (Some(from), Some(to)) = (self.sb_drag, drop_on) {
-            if from != to {
-                self.checkpoint();
-                let p = self.project.storyboard.remove(from);
-                self.project.storyboard.insert(to, p);
-                self.sb_sel = to;
-            }
+            self.sb_drop(from, to);
         }
         if ui.input(|i| i.pointer.any_released()) {
             self.sb_drag = None;
         }
         if let Some(i) = select {
-            self.sb_sel = i;
+            let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+            self.sb_click(i, shift, command);
         }
         if let Some(i) = open {
             self.open_panel(i);
@@ -1316,6 +1402,11 @@ impl LeonApp {
         let i = self.sb_sel.min(self.project.storyboard.len() - 1);
         let total: f32 = self.project.storyboard.iter().map(|p| p.dur).sum();
         muted(ui, format!("{} planos · {:.1} s", self.project.storyboard.len(), total));
+        let sel = self.sb_selected();
+        if sel.len() > 1 {
+            ui.label(RichText::new(format!("{} planos elegidos: lo que cambies aquí (menos el título y el número) se aplica a todos.", sel.len())).size(11.5).color(ACCENT2));
+        }
+        let before = self.project.storyboard[i].clone();
         let p = &mut self.project.storyboard[i];
         ui.label(RichText::new(format!("Plano {}", p.label(i))).strong().color(ACCENT2));
         ui.add(egui::TextEdit::singleline(&mut p.title).desired_width(f32::INFINITY));
@@ -1352,6 +1443,7 @@ impl LeonApp {
             row(ui, "Final", &mut c.s1, &mut c.x1, &mut c.y1);
             ui.checkbox(&mut c.ease, "Arranque y frenado suaves");
         }
+        self.project.spread_panel_changes(i, &before, &sel);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             if pill(ui, "Renumerar de 10 en 10", false).on_hover_text("Plano 10, 20, 30… para poder intercalar planos nuevos entre dos").clicked() {

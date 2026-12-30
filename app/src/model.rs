@@ -2601,6 +2601,78 @@ impl Project {
         Some(i + 1)
     }
 
+    /// Duplica los planos `sel` (cada copia queda detrás de su original) y devuelve dónde están las copias.
+    pub fn duplicate_panels(&mut self, sel: &[usize]) -> Vec<usize> {
+        let mut made = Vec::new();
+        for &i in sel {
+            // Cada copia anterior corrió un lugar a los que venían detrás.
+            if let Some(j) = self.duplicate_panel(i + made.len()) {
+                made.push(j);
+            }
+        }
+        made
+    }
+
+    /// Quita los planos `sel` (de menor a mayor). Devuelve false si no quitó ninguno.
+    pub fn remove_panels(&mut self, sel: &[usize]) -> bool {
+        let mut any = false;
+        for &i in sel.iter().rev() {
+            any |= self.remove_panel(i);
+        }
+        any
+    }
+
+    /// Junta los planos `sel` (de menor a mayor) delante del que hoy está en `at` y devuelve sus posiciones nuevas.
+    pub fn move_panels(&mut self, sel: &[usize], at: usize) -> Vec<usize> {
+        let sel: Vec<usize> = sel.iter().copied().filter(|&i| i < self.storyboard.len()).collect();
+        let at = at.min(self.storyboard.len()) - sel.iter().filter(|&&i| i < at).count();
+        let mut moved: Vec<Panel> = sel.iter().rev().map(|&i| self.storyboard.remove(i)).collect();
+        moved.reverse();
+        let n = moved.len();
+        self.storyboard.splice(at..at, moved);
+        (at..at + n).collect()
+    }
+
+    /// Corre cada plano de `sel` un lugar (atrás o adelante) sin saltar sobre otro elegido. Devuelve las posiciones nuevas.
+    pub fn step_panels(&mut self, sel: &[usize], forward: bool) -> Vec<usize> {
+        let n = self.storyboard.len();
+        let mut now: Vec<usize> = sel.to_vec();
+        let order: Vec<usize> = if forward { (0..now.len()).rev().collect() } else { (0..now.len()).collect() };
+        for k in order {
+            let i = now[k];
+            let j = if forward { i + 1 } else { i.wrapping_sub(1) };
+            if i < n && j < n && !now.contains(&j) {
+                self.storyboard.swap(i, j);
+                now[k] = j;
+            }
+        }
+        now
+    }
+
+    /// Lo que cambió en el plano `from` respecto de `before` (duración, textos, transición, cámara y escena) se copia a `to`.
+    /// El título y el número de cada plano no se tocan.
+    pub fn spread_panel_changes(&mut self, from: usize, before: &Panel, to: &[usize]) {
+        let Some(new) = self.storyboard.get(from).cloned() else { return };
+        macro_rules! copy {
+            ($p:ident, $f:ident) => {
+                if new.$f != before.$f {
+                    $p.$f = new.$f.clone();
+                }
+            };
+        }
+        for &i in to.iter().filter(|&&i| i != from) {
+            let Some(p) = self.storyboard.get_mut(i) else { continue };
+            copy!(p, dur);
+            copy!(p, action);
+            copy!(p, dialogue);
+            copy!(p, camera);
+            copy!(p, trans);
+            copy!(p, notes);
+            copy!(p, scene);
+            copy!(p, cam);
+        }
+    }
+
     /// Numera los planos de `step` en `step` (10, 20, 30…, para poder intercalar) o de uno en uno; la escena no se toca.
     pub fn renumber_panels(&mut self, step: u32) {
         for (i, p) in self.storyboard.iter_mut().enumerate() {
