@@ -196,8 +196,11 @@ impl LeonApp {
         });
         if !has_paper {
             muted(ui, "Para usarlas, elige un papel de estudio en la Mesa de luz.");
-        } else if look && self.render_opts.transparent {
-            muted(ui, "Con fondo transparente, el look de la mesa no se aplica.");
+        } else if look {
+            muted(ui, "Con el look, las imágenes pesan mucho más, sobre todo el GIF.");
+            if self.render_opts.transparent {
+                muted(ui, "Con fondo transparente, los PNG salen sin el look.");
+            }
         }
     }
 
