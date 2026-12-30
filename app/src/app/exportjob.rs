@@ -172,7 +172,9 @@ impl LeonApp {
             self.finish_export(false, "Todavía no se puede exportar", detail, None);
             return;
         }
-        let root = self.project.root_clone();
+        let mut root = self.project.root_clone();
+        // Con fondo transparente no hay hoja a la que darle fibra ni luz.
+        root.table = if transparent { None } else { self.table_look(&root) };
         let b = b.min(root.length.saturating_sub(1));
         let a = a.min(b);
         let label = match &kind {

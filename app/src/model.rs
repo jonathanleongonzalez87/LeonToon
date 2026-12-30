@@ -1619,6 +1619,15 @@ pub struct Project {
     /// Pincel que estaba en uso al guardar.
     #[serde(default)]
     pub brush_state: Option<crate::presets::BrushState>,
+    /// Exportar con el look de la mesa. Sin valor, encendido si la hoja tiene un papel de estudio (ver `look_on`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_look: Option<bool>,
+    /// Cambiar el papel con cada dibujo nuevo (depende del anterior). Sin valor, encendido.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vary_paper: Option<bool>,
+    /// Los valores de la mesa para la exportación en marcha (no se guarda): solo los lleva la copia que se exporta.
+    #[serde(skip)]
+    pub table: Option<std::sync::Arc<crate::look::TableLook>>,
     /// Carpeta donde está el archivo del proyecto (no se guarda): sirve para encontrar las carpetas de Stop Motion.
     #[serde(skip)]
     pub base_dir: Option<std::path::PathBuf>,
@@ -1750,6 +1759,9 @@ impl Project {
             brush_presets: Vec::new(),
             brush_images: Vec::new(),
             brush_state: None,
+            table_look: None,
+            vary_paper: None,
+            table: None,
             base_dir: None,
             sm: Default::default(),
             comps: Vec::new(),
@@ -1776,6 +1788,9 @@ impl Project {
             brush_presets: Vec::new(),
             brush_images: Vec::new(),
             brush_state: None,
+            table_look: None,
+            vary_paper: None,
+            table: None,
             base_dir: self.base_dir.clone(),
             sm: self.sm.clone(),
             comps: Vec::new(),
@@ -1783,6 +1798,16 @@ impl Project {
         }
     }
 
+
+    /// ¿Se exporta con el look de la mesa? Hace falta un papel de estudio en la hoja.
+    pub fn look_on(&self) -> bool {
+        crate::paper::for_background(self.background).is_some() && self.table_look.unwrap_or(true)
+    }
+
+    /// ¿El papel cambia con cada dibujo nuevo (al reproducir y al exportar)?
+    pub fn vary_on(&self) -> bool {
+        self.look_on() && self.vary_paper.unwrap_or(true)
+    }
 
     /// Índice de la capa con ese uid.
     pub fn index_of_uid(&self, uid: u64) -> Option<usize> {

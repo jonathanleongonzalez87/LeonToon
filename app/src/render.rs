@@ -156,6 +156,11 @@ fn render_scene_depth(p: &Project, frame: u32, scale: f32, transparent: bool, de
         let b = p.background;
         pm.fill(Color::from_rgba8(b[0], b[1], b[2], b[3]));
     }
+    // El look de la mesa (solo lo lleva la copia que se exporta): la luz bajo el dibujo y el grano encima.
+    let table = p.table.as_deref().filter(|_| !transparent);
+    if let Some(t) = table {
+        t.light_under(&mut pm, scale);
+    }
     let any_solo = p.layers.iter().any(|l| l.solo);
     for (li, layer) in p.layers.iter().enumerate().rev() {
         if p.collection_of(li).is_some() {
@@ -166,6 +171,9 @@ fn render_scene_depth(p: &Project, frame: u32, scale: f32, transparent: bool, de
         } else {
             draw_layer(&mut pm, p, li, frame, scale, any_solo, depth);
         }
+    }
+    if let Some(t) = table {
+        t.grain_over(&mut pm, scale, t.variant_at(p, frame));
     }
     Some(pm)
 }

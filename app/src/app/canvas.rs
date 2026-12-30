@@ -344,7 +344,7 @@ impl LeonApp {
         }
         // Grano del papel de estudio sobre toda la hoja (como la fibra del papel bajo el dibujo): la fuerza la marca la luz.
         if view {
-            self.paint_paper_grain(painter, cam, z);
+            self.paint_paper_grain(painter, cam, z, f);
         }
     }
 

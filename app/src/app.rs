@@ -344,6 +344,7 @@ pub struct LeonApp {
     /// Escala del grano (porcentaje) y semilla de su variante.
     paper_scale: f32,
     paper_seed: u32,
+    paper_vars: Option<papers::PaperVars>,
     /// Tamaños de los paneles elegidos por la persona (se guardan) y los que se usan ahora según la ventana.
     sizes: panelsize::PanelSizes,
     sz: panelsize::PanelSizes,
@@ -810,6 +811,7 @@ impl LeonApp {
             vui: Default::default(),
             sui: Default::default(),
             paper_tex: Default::default(),
+            paper_vars: None,
             sizes: match std::env::var("LEONTOON_TAM") {
                 Ok(spec) => panelsize::PanelSizes::from_spec(&spec),
                 Err(_) if screenshot.is_some() => Default::default(),
@@ -1134,8 +1136,11 @@ impl LeonApp {
         self.pen_path = None;
         if let Some(p) = self.undo.pop() {
             let brush = self.brush_data();
+            // Las casillas de exportación no son parte del dibujo: deshacer no las toca.
+            let look = (self.project.table_look, self.project.vary_paper);
             let cur = std::mem::replace(&mut self.project, p);
             self.restore_brush_data(brush);
+            (self.project.table_look, self.project.vary_paper) = look;
             self.redo.push(cur);
             self.dirty = true;
             self.meta_skip = true;
@@ -1154,8 +1159,11 @@ impl LeonApp {
         self.pen_path = None;
         if let Some(p) = self.redo.pop() {
             let brush = self.brush_data();
+            // Las casillas de exportación no son parte del dibujo: deshacer no las toca.
+            let look = (self.project.table_look, self.project.vary_paper);
             let cur = std::mem::replace(&mut self.project, p);
             self.restore_brush_data(brush);
+            (self.project.table_look, self.project.vary_paper) = look;
             self.undo.push(cur);
             self.dirty = true;
             self.meta_skip = true;

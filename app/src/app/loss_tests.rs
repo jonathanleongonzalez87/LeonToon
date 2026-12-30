@@ -285,3 +285,64 @@ fn an_unchanged_project_is_not_copied_again() {
     }
     assert!(copy.exists(), "si la copia desaparece, se vuelve a hacer");
 }
+
+// ---------- Exportar con el look de la mesa ----------
+
+/// Un proyecto pequeño sobre un papel de estudio.
+fn on_paper() -> Project {
+    let mut p = marked(24);
+    let [r, g, b] = crate::paper::PAPERS[8].rgb;
+    p.background = [r, g, b, 255];
+    p
+}
+
+#[test]
+fn the_table_look_is_on_by_default_only_with_a_studio_paper_and_the_project_remembers_it() {
+    let mut p = marked(24);
+    assert!(!p.look_on() && !p.vary_on(), "sin papel de estudio, apagadas");
+    p = on_paper();
+    assert!(p.look_on() && p.vary_on(), "con papel, encendidas");
+    let plain = serde_json::to_string(&p).unwrap();
+    assert!(!plain.contains("table_look") && !plain.contains("vary_paper"), "sin tocarlas, el archivo queda como antes");
+    p.vary_paper = Some(false);
+    let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert!(back.look_on() && !back.vary_on());
+    p.table_look = Some(false);
+    p.vary_paper = None;
+    let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert!(!back.look_on() && !back.vary_on(), "la segunda depende de la primera");
+}
+
+#[test]
+fn undo_does_not_change_the_export_checkboxes() {
+    let mut app = app();
+    app.project = on_paper();
+    app.checkpoint();
+    app.project.table_look = Some(false);
+    app.do_undo();
+    assert_eq!(app.project.table_look, Some(false));
+    app.do_redo();
+    assert_eq!(app.project.table_look, Some(false));
+}
+
+#[test]
+fn the_exported_sheet_carries_the_grain_and_light_unless_it_is_transparent_or_unchecked() {
+    let mut app = app();
+    app.project = on_paper();
+    let plain = crate::render::render_frame(&app.project, 0, 1.0).unwrap();
+    let mut root = app.project.root_clone();
+    root.table = app.table_look(&root);
+    let look = crate::render::render_frame(&root, 0, 1.0).unwrap();
+    assert_eq!((look.width(), look.height()), (64, 36), "recortada al tamaño del proyecto");
+    assert_ne!(look.data(), plain.data());
+    assert!(look.pixels().iter().all(|p| p.alpha() == 255));
+    // Con fondo transparente no se aplica.
+    let t = crate::render::render_frame_opts(&root, 0, 1.0, true).unwrap();
+    assert!(t.pixels().iter().all(|p| p.alpha() == 0));
+    app.project.table_look = Some(false);
+    assert!(app.table_look(&app.project).is_none());
+    // Sin papel de estudio tampoco, aunque se hubiera marcado.
+    app.project = marked(24);
+    app.project.table_look = Some(true);
+    assert!(app.table_look(&app.project).is_none());
+}

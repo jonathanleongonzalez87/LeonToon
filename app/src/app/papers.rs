@@ -1,8 +1,10 @@
 //! Papeles de estudio en la Mesa de luz (Issue #52): mosaico con tooltip, escala configurable y dibujo del grano.
-//! El grano es una ayuda de la vista: no se exporta, no sale en las miniaturas y se oculta con «Ver transparencia».
+//! El grano no sale en las miniaturas y se oculta con «Ver transparencia»; al exportar solo sale con «Con el look de la mesa»
+//! (ver `crate::look`).
 
 use super::shell::muted;
 use super::*;
+use crate::look::{TableLook, VARIANTS};
 use crate::paper::{self, Grain, GrainLayer, Paper, GRAIN_LAYERS, PAPERS, TILE};
 
 /// Cuadro texturizado que cubre la hoja `cam`, con la textura repetida, girada y desplazada según la capa.
@@ -22,6 +24,17 @@ fn grain_quad(painter: &egui::Painter, tex: egui::TextureId, cam: Rect, tile_px:
     painter.add(Shape::mesh(mesh));
 }
 
+fn grain_options() -> egui::TextureOptions {
+    egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::LINEAR }
+}
+
+/// Las variantes del grano del papel activo (la 0 es la de `paper_tex`), para cambiarlo con cada dibujo sin trabar el visor.
+pub(super) struct PaperVars {
+    of: (Grain, u32),
+    tex: [Option<egui::TextureHandle>; VARIANTS],
+    rx: std::sync::mpsc::Receiver<(usize, egui::ColorImage)>,
+}
+
 impl LeonApp {
     /// El papel de estudio activo (el que tiene el color de la hoja), si lo hay.
     pub(super) fn active_paper(&self) -> Option<&'static Paper> {
@@ -34,25 +47,68 @@ impl LeonApp {
             return;
         }
         let img = egui::ColorImage::from_rgba_premultiplied([TILE, TILE], &paper::grain_image(g, self.paper_seed));
-        let opts = egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::LINEAR };
-        self.paper_tex.insert(g, ctx.load_texture(format!("grano_{g:?}_{}", self.paper_seed), img, opts));
+        self.paper_tex.insert(g, ctx.load_texture(format!("grano_{g:?}_{}", self.paper_seed), img, grain_options()));
+    }
+
+    /// Los valores de la mesa para exportar `root`, si tiene marcado «Con el look de la mesa».
+    pub(super) fn table_look(&self, root: &Project) -> Option<std::sync::Arc<TableLook>> {
+        let p = paper::for_background(root.background).filter(|_| root.look_on())?;
+        let light = self.light_amt / 100.0;
+        // El mismo color y fuerza con que `paint_scene` pone la luz sobre la hoja.
+        let glow = super::with_alpha(super::canvas::light_color(self.light_temp), light * 0.45);
+        Some(std::sync::Arc::new(TableLook::new(p.grain, self.paper_seed, p.grain_alpha(light), self.paper_scale, glow.to_array(), root.vary_on())))
+    }
+
+    /// Prepara las demás variantes del grano en otro hilo (cada una tarda decenas de ms) y sube las que van llegando.
+    fn ensure_paper_variants(&mut self, ctx: &egui::Context, grain: Grain) {
+        let seed = self.paper_seed;
+        if self.paper_vars.as_ref().map_or(true, |v| v.of != (grain, seed)) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                for v in 1..VARIANTS {
+                    let img = egui::ColorImage::from_rgba_premultiplied([TILE, TILE], &paper::grain_image(grain, seed.wrapping_add(v as u32)));
+                    // Si ya se eligió otro papel, nadie recibe: se deja de generar.
+                    if tx.send((v, img)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+            self.paper_vars = Some(PaperVars { of: (grain, seed), tex: Default::default(), rx });
+        }
+        if let Some(vars) = &mut self.paper_vars {
+            while let Ok((v, img)) = vars.rx.try_recv() {
+                vars.tex[v] = Some(ctx.load_texture(format!("grano_{grain:?}_{seed}_{v}"), img, grain_options()));
+            }
+        }
     }
 
     /// Prepara la textura del papel activo antes de dibujar el visor.
     pub(super) fn ensure_active_paper_texture(&mut self, ctx: &egui::Context) {
         if let Some(p) = self.active_paper() {
             self.ensure_grain(ctx, p.grain);
+            if self.project.vary_on() {
+                self.ensure_paper_variants(ctx, p.grain);
+            }
         }
     }
 
-    /// Dibuja el grano del papel sobre la hoja `cam`: tres capas de la misma textura, con tamaños que no son múltiplos,
+    /// Dibuja el grano del papel del fotograma `f` sobre la hoja `cam`: tres capas de la misma textura, con tamaños que no son múltiplos,
     /// giradas y desplazadas, para que no se note la repetición. La fuerza la dicta la luz de la mesa; el tamaño, la escala elegida.
-    pub(super) fn paint_paper_grain(&self, painter: &egui::Painter, cam: Rect, z: f32) {
+    pub(super) fn paint_paper_grain(&self, painter: &egui::Painter, cam: Rect, z: f32, f: u32) {
         if self.show_alpha {
             return;
         }
         let Some(p) = self.active_paper() else { return };
-        let Some(tex) = self.paper_tex.get(&p.grain) else { return };
+        let Some(mut tex) = self.paper_tex.get(&p.grain) else { return };
+        if self.project.vary_on() {
+            // La variante que aún se está generando se ve como la primera.
+            let v = crate::look::paper_variants(&self.project, f).last().map_or(0, |&v| v as usize);
+            if let Some(t) = self.paper_vars.as_ref().filter(|x| x.of == (p.grain, self.paper_seed)).and_then(|x| x.tex[v].as_ref()) {
+                tex = t;
+            }
+        }
         let texel = paper::TEXEL * z * (self.paper_scale / 100.0);
         let fade = paper::grain_fade(texel);
         if fade <= 0.0 {
@@ -125,6 +181,6 @@ impl LeonApp {
                 self.paper_scale = paper::SCALE_DEFAULT;
             }
         });
-        muted(ui, "El color de la hoja sigue la regla de siempre. El grano solo es una ayuda de la vista: más luz, más fibra. No se exporta.");
+        muted(ui, "El color de la hoja sigue la regla de siempre. Más luz, más fibra. Para que el grano y la luz salgan al exportar, marca «Con el look de la mesa» en la sala Exportar.");
     }
 }

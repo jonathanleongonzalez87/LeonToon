@@ -376,7 +376,7 @@ fn png_export_has_the_right_size_content_and_no_paper_grain() {
     let pm = tiny_skia::Pixmap::load_png(&path).unwrap();
     assert_eq!((pm.width(), pm.height()), ((p.width as f32 * 0.5).round() as u32, (p.height as f32 * 0.5).round() as u32));
     let tmk = &paper::PAPERS[8];
-    // La hoja vacía es del color exacto del papel: el grano es solo una ayuda de la vista y no se exporta.
+    // La hoja vacía es del color exacto del papel: sin pedir el look de la mesa, el grano no se exporta.
     assert_eq!(px(&pm, 20.0, 20.0, 0.5), [tmk.rgb[0], tmk.rgb[1], tmk.rgb[2], 255]);
     let red = px(&pm, 600.0, 200.0, 0.5);
     assert!(red[0] > 200 && red[1] < 60 && red[2] < 60, "la línea vectorial no salió roja: {red:?}");
