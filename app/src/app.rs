@@ -467,6 +467,8 @@ pub struct LeonApp {
     wheel_acc: f32,
 
     sb_sel: usize,
+    /// Selección múltiple del storyboard; solo vale mientras incluya a `sb_sel` (ver `sb_selected`).
+    sb_multi: std::collections::BTreeSet<usize>,
     sb_zoom: f32,
     sb_detail: bool,
     /// Profundidad de la pila de composiciones al abrir un plano: «Cuadrícula» vuelve a ella.
@@ -911,6 +913,7 @@ impl LeonApp {
             video: Default::default(),
             wheel_acc: 0.0,
             sb_sel: 0,
+            sb_multi: Default::default(),
             sb_zoom: 260.0,
             sb_detail: false,
             sb_base: 0,
@@ -1133,6 +1136,8 @@ impl LeonApp {
         self.cl = self.cl.min(self.project.layers.len() - 1);
         self.frame = self.frame.min(self.project.length - 1);
         self.sb_sel = self.sb_sel.min(self.project.storyboard.len().saturating_sub(1));
+        // Tras deshacer o cambiar de proyecto, los números de la selección ya no dicen lo mismo.
+        self.sb_multi.clear();
     }
 
     fn do_undo(&mut self) {
@@ -1369,6 +1374,7 @@ impl LeonApp {
         self.frame = 0;
         self.sel = None;
         self.sb_sel = 0;
+        self.sb_multi.clear();
         self.sb_detail = false;
         self.anim_sig = None;
         self.audio_stop();
