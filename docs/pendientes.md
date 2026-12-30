@@ -1,6 +1,6 @@
 # Pendientes (14 de diciembre de 2026)
 
-Estado: versión **0.9.0** preparada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
+Estado: versión **0.10.0** preparada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
 
 Hecho en 0.5.0: pegar imágenes y selección de píxeles (mover, escalar, girar), capa sólida, reproducción y código de tiempo en las líneas de tiempo, capa Time Code, subtítulos del animatic, título del PDF.
 
@@ -13,6 +13,8 @@ Hecho en 0.7.0: visor al estilo Blender (orbitar con el ratón, Mayús y Ctrl + 
 Hecho en 0.8.0: capas de video con su audio enlazado, salas por tipo de trabajo (fase 1), diálogos en naranja, iconos de herramientas y arreglo del cabezal en el montaje.
 
 Hecho en 0.9.0: cinco casos de pérdida de trabajo (#28), menos memoria al guardar y deshacer (#30) y exportar con el look de la mesa (#32).
+
+Hecho en 0.10.0: menos memoria y carga al exportar (#36), storyboard en la sala Exportar y opciones del PDF (#37), botones y diálogos modales (#38) y selección múltiple de planos (#39). Pendiente: decodificar los dibujos bajo demanda al abrir proyectos.
 
 ## Siguiente
 0. **3D**: heredar la inclinación en hijas y colecciones, papel cebolla y trazo en vivo en capas inclinadas, medir el rendimiento en release; desplazar y acercar en las vistas 3D que no son la de Cámara con la dirección real de la vista.
