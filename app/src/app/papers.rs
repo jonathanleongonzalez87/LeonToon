@@ -104,7 +104,7 @@ impl LeonApp {
         let Some(mut tex) = self.paper_tex.get(&p.grain) else { return };
         if self.project.vary_on() {
             // La variante que aún se está generando se ve como la primera.
-            let v = crate::look::paper_variants(&self.project, f).last().map_or(0, |&v| v as usize);
+            let v = self.paper_steps.borrow_mut().at(&self.project, f);
             if let Some(t) = self.paper_vars.as_ref().filter(|x| x.of == (p.grain, self.paper_seed)).and_then(|x| x.tex[v].as_ref()) {
                 tex = t;
             }

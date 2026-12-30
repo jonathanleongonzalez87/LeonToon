@@ -345,6 +345,8 @@ pub struct LeonApp {
     paper_scale: f32,
     paper_seed: u32,
     paper_vars: Option<papers::PaperVars>,
+    /// Variantes del papel de cada fotograma, para no contarlas en cada repintado.
+    paper_steps: std::cell::RefCell<crate::look::StepCache>,
     /// Tamaños de los paneles elegidos por la persona (se guardan) y los que se usan ahora según la ventana.
     sizes: panelsize::PanelSizes,
     sz: panelsize::PanelSizes,
@@ -812,6 +814,7 @@ impl LeonApp {
             sui: Default::default(),
             paper_tex: Default::default(),
             paper_vars: None,
+            paper_steps: Default::default(),
             sizes: match std::env::var("LEONTOON_TAM") {
                 Ok(spec) => panelsize::PanelSizes::from_spec(&spec),
                 Err(_) if screenshot.is_some() => Default::default(),

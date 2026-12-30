@@ -220,6 +220,55 @@ pub fn paper_variants(p: &Project, upto: u32) -> Vec<u8> {
     out
 }
 
+/// Huella de todo lo que decide las variantes (y de nada más): cuesta mucho menos que recorrer los fotogramas.
+fn drawings_stamp(p: &Project) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (p.length, p.fps, &p.base_dir).hash(&mut h);
+    let lists = std::iter::once((0, p.length, &p.layers)).chain(p.comps.iter().map(|c| (c.id, c.length, &c.layers)));
+    for (comp, length, layers) in lists {
+        (comp, length, layers.len()).hash(&mut h);
+        for l in layers {
+            (std::mem::discriminant(&l.kind), l.visible, l.solo, l.opacity.to_bits(), l.in_f, l.out_f, l.uid, l.group, l.parent, l.precomp).hash(&mut h);
+            if l.tracks.has(Prop::Opacity) {
+                serde_json::to_vec(&l.tracks).unwrap_or_default().hash(&mut h);
+            }
+            for (k, d) in &l.keys {
+                (k, d.is_empty()).hash(&mut h);
+            }
+            if let Some(r) = &l.stopmotion {
+                r.start.hash(&mut h);
+                if let Some(folder) = p.sm.folder(r, p.base_dir.as_deref()) {
+                    folder.seq.fps.hash(&mut h);
+                    for i in &folder.seq.items {
+                        (&i.source, i.visible, i.exposure).hash(&mut h);
+                    }
+                }
+            }
+        }
+    }
+    h.finish()
+}
+
+/// Las variantes de la composición abierta, guardadas para el visor: solo se vuelven a contar cuando cambian sus dibujos.
+#[derive(Default)]
+pub struct StepCache {
+    stamp: Option<u64>,
+    steps: Vec<u8>,
+}
+
+impl StepCache {
+    /// Variante del fotograma `f` de `p`.
+    pub fn at(&mut self, p: &Project, f: u32) -> usize {
+        let stamp = drawings_stamp(p);
+        if self.stamp != Some(stamp) {
+            self.stamp = Some(stamp);
+            self.steps = paper_variants(p, p.length.saturating_sub(1));
+        }
+        self.steps.get(f as usize).or(self.steps.last()).map_or(0, |&v| v as usize)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +341,28 @@ mod tests {
     }
 
     #[test]
+    fn the_viewer_recounts_only_when_the_drawings_or_the_open_composition_change() {
+        let mut p = scene(vec![layer(&[0, 3])]);
+        let mut c = StepCache::default();
+        assert_eq!((c.at(&p, 2), c.at(&p, 3)), (0, 1));
+        // Sin cambios no se vuelve a contar: lo guardado se usa tal cual.
+        c.steps = vec![7; 12];
+        p.layers[0].name = "otro nombre".into();
+        assert_eq!(c.at(&p, 3), 7);
+        p.layers[0].keys.insert(2, drawing());
+        assert_eq!((c.at(&p, 2), c.at(&p, 3)), (1, 2), "un dibujo nuevo");
+        p.layers[0].visible = false;
+        assert_eq!(c.at(&p, 3), 0, "una capa oculta");
+        p.layers[0].visible = true;
+        p.precompose(&[0]).expect("se puede precomponer");
+        assert_eq!(c.at(&p, 3), 2);
+        c.steps = vec![7; 12];
+        assert!(p.enter_comp(0, 0, 0));
+        assert!(p.in_comp());
+        assert_eq!(c.at(&p, 3), 2, "al abrir una composición se cuenta la suya");
+    }
+
+    #[test]
     fn grain_over_matches_the_viewer_formula_and_is_deterministic() {
         let t = TableLook::new(Grain::PrensadoFrio, 1, 0.3, 100.0, [0; 4], false);
         let mut a = Pixmap::new(96, 64).unwrap();
@@ -349,6 +420,11 @@ mod tests {
             let t0 = std::time::Instant::now();
             std::hint::black_box(paper_variants(&p, frames - 1));
             eprintln!("variantes {frames} fotogramas x {layers} capas: {:?}", t0.elapsed());
+            let mut c = StepCache::default();
+            c.at(&p, 0);
+            let t0 = std::time::Instant::now();
+            std::hint::black_box(c.at(&p, frames - 1));
+            eprintln!("variantes {frames} fotogramas x {layers} capas, ya guardadas: {:?}", t0.elapsed());
         }
     }
 }
