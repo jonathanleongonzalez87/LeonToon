@@ -173,6 +173,14 @@ impl LeonApp {
             // Sala Stop Motion: cuatro huecos (X-Sheet, escenario, cámara y tira de fotos) en todo el centro.
             self.sm_studio(ui, center);
         } else {
+            // La tira de dibujos (sala Animación) va debajo del visor.
+            let view = if self.has_slot(Slot::Strip) {
+                let h = 132.0f32.min(view.height() * 0.3);
+                self.draw_slot(ui, Rect::from_min_max(Pos2::new(view.min.x, view.max.y - h), view.max), Slot::Strip);
+                Rect::from_min_max(view.min, Pos2::new(view.max.x, view.max.y - h - gap))
+            } else {
+                view
+            };
             self.draw_slot(ui, view, Slot::Main);
             // Al salir de la sala se cierra la cámara: la luz de la webcam no debe quedar encendida.
             self.sm_cap_leave();
@@ -521,14 +529,14 @@ impl LeonApp {
             ui.separator();
             if item(ui, "Copiar", "Ctrl+C") {
                 if !(self.tool == Tool::Select && !self.obj_mode && self.picked_copy()) {
-                    self.copy_drawing();
+                    self.copy_any();
                 }
             }
             if item(ui, "Pegar", "Ctrl+V") {
                 if self.tool == Tool::Select && !self.obj_mode {
                     self.picked_paste();
                 } else {
-                    self.paste_drawing();
+                    self.paste_any();
                 }
             }
             ui.separator();

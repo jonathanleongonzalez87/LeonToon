@@ -194,6 +194,7 @@ impl LeonApp {
             Some((l, a, b)) => (Some(l), (a, b)),
             None => (None, (1, 0)),
         };
+        let picked = self.frame_sel();
         for (c, &li) in order.iter().enumerate() {
             let layer = &self.project.layers[li];
             let numbers: Vec<(u32, usize)> = layer.keys.keys().map(|k| (*k, layer.drawing_number(*k).unwrap_or(0))).collect();
@@ -206,7 +207,7 @@ impl LeonApp {
                 if key_idx.is_none() && shown.is_some() && !empty {
                     bg = Color32::from_gray(0x33);
                 }
-                if sa == Some(li) && f >= sb.0 && f <= sb.1 {
+                if (sa == Some(li) && f >= sb.0 && f <= sb.1) || (li == self.cl && shown.is_some_and(|k| picked.contains(&k))) {
                     bg = CELL_SEL;
                 }
                 painter.rect_filled(r, 0.0, bg);
@@ -413,13 +414,29 @@ impl LeonApp {
                     self.move_layer_to(from, to);
                 }
             }
-        } else if bar_drag.is_none() && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
+        } else if bar_drag.is_none() && ui.data(|d| d.get_temp::<u32>(ui.id().with("xs_move"))).is_none() && resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
             let pressed = ui.input(|i| i.pointer.primary_pressed());
-            let shift = ui.input(|i| i.modifiers.shift);
+            let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
             match hp {
                 Hit::Cell(li, f) => {
                     self.playing = false;
-                    if pressed {
+                    let block = self.project.layers[li].key_at_or_before(f);
+                    if pressed && ctrl {
+                        // Ctrl: suma o quita ese dibujo.
+                        let mut set = if li == self.cl { self.frame_sel() } else { Default::default() };
+                        if let Some(k) = block {
+                            if !set.remove(&k) {
+                                set.insert(k);
+                            }
+                        }
+                        self.cl = li;
+                        self.sel = None;
+                        self.set_frame_sel(set);
+                    } else if pressed && !shift && li == self.cl && block.is_some_and(|k| self.frame_sel().contains(&k)) {
+                        // Se pulsó sobre lo elegido: empieza a moverse.
+                        ui.data_mut(|d| d.insert_temp(ui.id().with("xs_move"), f));
+                    } else if ctrl {
+                    } else if pressed {
                         if shift && self.sel.map_or(false, |s| s.0 == li) {
                             let (_, a, _) = self.sel.unwrap();
                             self.sel = Some((li, a.min(f), a.max(f)));
@@ -428,10 +445,18 @@ impl LeonApp {
                             ui.data_mut(|d| d.insert_temp(ui.id().with("xs_anchor"), f));
                         }
                         self.cl = li;
+                        // Con Mayús, los dibujos del rango quedan elegidos; con un clic simple, ninguno.
+                        let set = match self.sel {
+                            Some((_, a, b)) if shift => self.project.layers[li].blocks_in(a, b, len),
+                            _ => Default::default(),
+                        };
+                        self.set_frame_sel(set);
                     } else if let Some((l, _, _)) = self.sel {
                         if l == li {
                             let anchor: u32 = ui.data(|d| d.get_temp(ui.id().with("xs_anchor"))).unwrap_or(f);
                             self.sel = Some((li, anchor.min(f), anchor.max(f)));
+                            let set = self.project.layers[li].blocks_in(anchor.min(f), anchor.max(f), len);
+                            self.set_frame_sel(if set.len() > 1 { set } else { Default::default() });
                         }
                     }
                     self.frame = f;
@@ -441,6 +466,33 @@ impl LeonApp {
                     self.frame = f;
                 }
                 _ => {}
+            }
+        }
+        // Arrastre de los dibujos elegidos: al soltar sobre otro, se mueven ahí; soltar en el mismo sitio es un clic.
+        let move_id = ui.id().with("xs_move");
+        if let Some(from) = ui.data(|d| d.get_temp::<u32>(move_id)) {
+            let (released, down, at) = ui.input(|i| (i.pointer.primary_released(), i.pointer.primary_down(), i.pointer.interact_pos()));
+            let over = at.map(hit);
+            if down && resp.dragged() {
+                if let Some(p) = at {
+                    painter.text(p + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, "Mover dibujos aquí", FontId::proportional(11.0), ACCENT2);
+                }
+            }
+            if released || !down {
+                ui.data_mut(|d| d.remove::<u32>(move_id));
+                match over {
+                    Some(Hit::Cell(li, f)) if li == self.cl && f == from => {
+                        self.set_frame_sel(Default::default());
+                        self.sel = Some((li, f, f));
+                        self.frame = f;
+                    }
+                    Some(Hit::Cell(li, f)) if li == self.cl => {
+                        if let Some(to) = self.drop_slot(f) {
+                            self.move_frames(to);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         if resp.clicked() {
@@ -500,8 +552,8 @@ impl LeonApp {
                         0 => self.add_key(false),
                         1 => self.add_key(true),
                         2 => self.delete_key(),
-                        3 => self.copy_drawing(),
-                        4 => self.paste_drawing(),
+                        3 => self.copy_any(),
+                        4 => self.paste_any(),
                         5 => self.insert_frame(),
                         6 => self.remove_frame(),
                         _ => self.set_xkey(None),

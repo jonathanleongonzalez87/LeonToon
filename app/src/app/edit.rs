@@ -98,6 +98,7 @@ impl LeonApp {
         match self.layer().drawing_at(self.frame) {
             Some(d) => {
                 self.clipboard = Some(d.clone());
+                self.frame_clip.clear();
                 self.clip_stale = clip_image_hash();
                 self.say("Dibujo copiado");
             }
@@ -1053,25 +1054,31 @@ impl LeonApp {
         if k(cmd, Key::T) {
             self.set_tool(Tool::Text);
         }
-        let (copy, paste) = ctx.input(|i| {
+        let (copy, cut, paste) = ctx.input(|i| {
             (
-                i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Cut)),
                 i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
             )
         });
         let selecting = self.tool == Tool::Select && !self.obj_mode && !story;
-        if copy && !(selecting && self.picked_copy()) {
-            self.copy_drawing();
+        if (copy || cut) && !(selecting && self.picked_copy()) {
+            if cut {
+                self.cut_any();
+            } else {
+                self.copy_any();
+            }
         }
         // Con solo una imagen en el portapapeles egui no avisa del Ctrl+V: se lee la tecla directamente.
         let paste_key = ctrl_v_pressed() && ctx.input(|i| i.focused) && !ctx.wants_keyboard_input();
         if (paste || paste_key) && self.paste_image() {
             // Imagen pegada en la capa de mapa de bits.
-        } else if paste {
+        } else if paste || (paste_key && !selecting && !self.frame_clip.is_empty()) {
+            // Sin texto en el portapapeles del sistema egui no avisa del Ctrl+V: por eso el bloque mira también la tecla.
             if selecting {
                 self.picked_paste();
             } else {
-                self.paste_drawing();
+                self.paste_any();
             }
         }
         if selecting {

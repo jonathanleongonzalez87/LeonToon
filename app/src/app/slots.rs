@@ -208,7 +208,7 @@ impl LeonApp {
             match ed {
                 Editor::Viewer | Editor::SmStage => self.hover_area = 1,
                 Editor::Storyboard if self.panel_canvas() => self.hover_area = 1,
-                Editor::Timeline | Editor::Montage | Editor::SmStrip | Editor::SmXSheet => self.hover_area = 2,
+                Editor::Timeline | Editor::Montage | Editor::SmStrip | Editor::SmXSheet | Editor::Drawings => self.hover_area = 2,
                 _ => {}
             }
         }
@@ -375,8 +375,17 @@ mod tests {
     fn entrar_en_animacion_tradicional_enciende_papel_cebolla_bucle_y_pincel() {
         let mut app = app_of("trad");
         (app.onion, app.loop_play, app.tool) = (false, false, Tool::Fill);
+        let outside = (app.color, app.smoothing);
         app.goto_room_kind(RoomKind::Animacion);
         assert_eq!((app.onion, app.loop_play, app.tool), (true, true, Tool::Brush));
+        assert!(app.has_slot(Slot::Strip));
+        assert_eq!((app.color, app.smoothing), crate::app::frames::ANIM_PENCIL);
+        // Lo que se cambie dentro no pisa las otras salas y se recuerda al volver.
+        app.smoothing = 0.2;
+        app.goto_room_kind(RoomKind::Color);
+        assert_eq!((app.color, app.smoothing), outside);
+        app.goto_room_kind(RoomKind::Animacion);
+        assert_eq!(app.smoothing, 0.2);
         // En el cutout la sala es de poses: no toca el papel cebolla ni la herramienta.
         let mut app = app_of("cutout");
         (app.onion, app.tool) = (false, Tool::Select);

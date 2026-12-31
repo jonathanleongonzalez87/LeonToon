@@ -394,10 +394,12 @@ pub(crate) enum Editor {
     PanelColumn,
     /// El VU de audio: dos agujas (izquierdo y derecho) con piloto de recorte, sobre la mezcla que suena.
     AudioVu,
+    /// Una miniatura por dibujo de la capa activa.
+    Drawings,
 }
 
 impl Editor {
-    pub(crate) const ALL: [Editor; 19] = [
+    pub(crate) const ALL: [Editor; 20] = [
         Editor::AudioVu,
         Editor::Viewer,
         Editor::SmStage,
@@ -417,6 +419,7 @@ impl Editor {
         Editor::PanelTimeline,
         Editor::PanelColumn,
         Editor::Camera,
+        Editor::Drawings,
     ];
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -439,6 +442,7 @@ impl Editor {
             Editor::PanelTimeline => "Línea de tiempo del storyboard",
             Editor::PanelColumn => "Miniaturas",
             Editor::AudioVu => "VU de audio",
+            Editor::Drawings => "Tira de dibujos",
         }
     }
     /// Identificador estable para guardarlo en el archivo de ajustes (no cambia aunque cambie el nombre).
@@ -463,6 +467,7 @@ impl Editor {
             Editor::PanelTimeline => "sb_timeline",
             Editor::PanelColumn => "sb_column",
             Editor::AudioVu => "audio_vu",
+            Editor::Drawings => "drawings",
         }
     }
     pub(crate) fn from_id(id: &str) -> Option<Editor> {
@@ -471,7 +476,7 @@ impl Editor {
     pub(crate) fn group(self) -> EditorGroup {
         match self {
             Editor::Viewer | Editor::SmStage | Editor::Preview | Editor::AudioVu => EditorGroup::Monitores,
-            Editor::Timeline | Editor::Montage | Editor::SmStrip | Editor::SmXSheet | Editor::Curves | Editor::PanelTimeline => EditorGroup::Tiempo,
+            Editor::Timeline | Editor::Montage | Editor::SmStrip | Editor::SmXSheet | Editor::Curves | Editor::PanelTimeline | Editor::Drawings => EditorGroup::Tiempo,
             Editor::Layers | Editor::RoomProps | Editor::Schematic | Editor::Explorer | Editor::Palettes | Editor::Substitution => EditorGroup::Datos,
             Editor::Storyboard | Editor::PanelColumn | Editor::Camera => EditorGroup::Produccion,
         }
@@ -482,7 +487,7 @@ impl Editor {
     }
     /// Editores que reparten su espacio y su desplazamiento ellos mismos: no van dentro del marco con margen del hueco.
     pub(crate) fn scrolls_itself(self) -> bool {
-        matches!(self, Editor::SmXSheet | Editor::Camera | Editor::Viewer | Editor::Storyboard | Editor::SmStage | Editor::PanelTimeline | Editor::PanelColumn | Editor::AudioVu)
+        matches!(self, Editor::SmXSheet | Editor::Camera | Editor::Viewer | Editor::Storyboard | Editor::SmStage | Editor::PanelTimeline | Editor::PanelColumn | Editor::AudioVu | Editor::Drawings)
     }
 }
 
@@ -508,11 +513,13 @@ pub(crate) enum Slot {
     SmRight,
     /// Sala Stop Motion: la franja de abajo.
     SmBottom,
+    /// Franja debajo del visor: la tira de dibujos de la sala Animación.
+    Strip,
 }
 
 impl Slot {
     #[allow(dead_code)]
-    pub(crate) const ALL: [Slot; 9] = [Slot::Main, Slot::Time, Slot::Layers, Slot::Props, Slot::Monitor, Slot::SmLeft, Slot::SmStage, Slot::SmRight, Slot::SmBottom];
+    pub(crate) const ALL: [Slot; 10] = [Slot::Main, Slot::Time, Slot::Layers, Slot::Props, Slot::Monitor, Slot::SmLeft, Slot::SmStage, Slot::SmRight, Slot::SmBottom, Slot::Strip];
     pub(crate) fn id(self) -> &'static str {
         match self {
             Slot::Main => "main",
@@ -524,6 +531,7 @@ impl Slot {
             Slot::SmStage => "sm_stage",
             Slot::SmRight => "sm_right",
             Slot::SmBottom => "sm_bottom",
+            Slot::Strip => "strip",
         }
     }
     #[allow(dead_code)]
@@ -560,6 +568,9 @@ impl RoomKind {
         }
         if self.has_monitor(set) {
             v.push(Slot::Monitor);
+        }
+        if set == "trad" && self == RoomKind::Animacion {
+            v.push(Slot::Strip);
         }
         v
     }
@@ -605,6 +616,7 @@ impl RoomKind {
             Slot::SmStage => Editor::SmStage,
             Slot::SmRight => Editor::Camera,
             Slot::SmBottom => Editor::SmStrip,
+            Slot::Strip => Editor::Drawings,
         }
     }
 }
@@ -640,7 +652,7 @@ mod editor_tests {
         }
         // Un editor que se añada a la enumeración pero no a ALL no saldría en el menú: esta comprobación lo detecta.
         let sample = |e: Editor| match e {
-            Editor::RoomProps | Editor::Palettes | Editor::Curves | Editor::Explorer | Editor::Schematic | Editor::Substitution | Editor::Preview | Editor::Layers | Editor::SmXSheet | Editor::Camera | Editor::Viewer | Editor::Timeline | Editor::Montage | Editor::Storyboard | Editor::SmStage | Editor::SmStrip | Editor::PanelTimeline | Editor::PanelColumn | Editor::AudioVu => true,
+            Editor::RoomProps | Editor::Palettes | Editor::Curves | Editor::Explorer | Editor::Schematic | Editor::Substitution | Editor::Preview | Editor::Layers | Editor::SmXSheet | Editor::Camera | Editor::Viewer | Editor::Timeline | Editor::Montage | Editor::Storyboard | Editor::SmStage | Editor::SmStrip | Editor::PanelTimeline | Editor::PanelColumn | Editor::AudioVu | Editor::Drawings => true,
         };
         assert!(Editor::ALL.iter().all(|e| sample(*e)));
     }
