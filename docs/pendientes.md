@@ -16,6 +16,8 @@ Hecho en 0.9.0: cinco casos de pérdida de trabajo (#28), menos memoria al guard
 
 Hecho en 0.10.0: menos memoria y carga al exportar (#36), storyboard en la sala Exportar y opciones del PDF (#37), botones y diálogos modales (#38) y selección múltiple de planos (#39). Pendiente: decodificar los dibujos bajo demanda al abrir proyectos.
 
+En `main`, sin publicar todavía: sala Animación (lápiz de boceto, tira de dibujos, mover, copiar y pegar fotogramas, y rango de reproducción a la vista) y el ejemplo del saco de harina en la pantalla de inicio.
+
 ## Siguiente
 0. **3D**: heredar la inclinación en hijas y colecciones, papel cebolla y trazo en vivo en capas inclinadas, medir el rendimiento en release; desplazar y acercar en las vistas 3D que no son la de Cámara con la dirección real de la vista.
 1. ~~VU de audio (#159)~~ hecho en 0.6.0.
