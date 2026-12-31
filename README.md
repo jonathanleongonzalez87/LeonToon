@@ -3,7 +3,7 @@
 Estudio de animación 2D de escritorio, hecho en Rust con egui. Mezcla ideas de los programas de animación tradicional,
 de motion graphics y de stop motion (salas de trabajo, mesa de luz, papel cebolla, línea de tiempo de montaje, hoja de
 exposición, Live View) con un motor propio de dibujo **vectorial** y de **píxeles**. Está en desarrollo activo; la versión
-actual es la **0.10.2**.
+actual es la **0.11.0**.
 
 ![LeonToon: salas, editores y herramientas](docs/img/00-portada-v2.png)
 
@@ -15,6 +15,7 @@ Todas las imágenes salen del **proyecto de muestra** que trae el programa: una 
 
 ## Dibujo
 
+- **Sala Animación**: lápiz de boceto azul, tira de dibujos con miniaturas, mover, copiar y pegar fotogramas, y rango de reproducción a la vista. La pantalla de inicio trae un ejemplo de animación tradicional: un saco de harina que salta.
 - **Lápiz vectorial** (L) con grosor por presión, perfiles de grosor (afilado o dibujado con puntos), extremos y uniones, y una biblioteca de 22 pinceles con vista previa, favoritos, buscador y paquetes `.ltvb` para importar y exportar.
 - **Pluma Bézier** (P) con nodos y tiradores; los trazos libres se pueden convertir en curvas.
 - **Edición no destructiva**: se eligen uno o varios trazos para cambiar grosor, color, opacidad, perfil o pincel sin volver a dibujarlos, y se puede restaurar el aspecto original.
