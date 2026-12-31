@@ -433,6 +433,11 @@ pub(super) fn draw_editor_icon(e: Editor, p: &egui::Painter, r: Rect, c: Color32
             p.line_segment([s(0.5, 0.9), s(0.68, 0.3)], stk(1.8, Color32::from_rgb(0xe0, 0x40, 0x30)));
             p.circle_filled(s(0.5, 0.9), r.width() * 0.07, c);
         }
+        Editor::Drawings => {
+            for x in [0.06f32, 0.38, 0.7] {
+                boxr(s(x, 0.3), s(x + 0.24, 0.7));
+            }
+        }
         Editor::PanelColumn => {
             for y in [0.06f32, 0.38, 0.7] {
                 boxr(s(0.2, y), s(0.8, y + 0.24));

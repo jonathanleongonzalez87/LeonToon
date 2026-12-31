@@ -94,17 +94,6 @@ impl LeonApp {
         self.say("Fotograma quitado");
     }
 
-    pub(super) fn copy_drawing(&mut self) {
-        match self.layer().drawing_at(self.frame) {
-            Some(d) => {
-                self.clipboard = Some(d.clone());
-                self.clip_stale = clip_image_hash();
-                self.say("Dibujo copiado");
-            }
-            None => self.say("No hay dibujo que copiar"),
-        }
-    }
-
     pub(super) fn paste_drawing(&mut self) {
         let Some(d) = self.clipboard.clone() else {
             self.say("Primero copia un dibujo");
@@ -1053,25 +1042,32 @@ impl LeonApp {
         if k(cmd, Key::T) {
             self.set_tool(Tool::Text);
         }
-        let (copy, paste) = ctx.input(|i| {
+        let (copy, cut, paste) = ctx.input(|i| {
             (
-                i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Cut)),
                 i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
             )
         });
         let selecting = self.tool == Tool::Select && !self.obj_mode && !story;
-        if copy && !(selecting && self.picked_copy()) {
-            self.copy_drawing();
+        if (copy || cut) && !(selecting && self.picked_copy()) {
+            if cut {
+                self.cut_any();
+            } else {
+                self.copy_any();
+            }
         }
         // Con solo una imagen en el portapapeles egui no avisa del Ctrl+V: se lee la tecla directamente.
         let paste_key = ctrl_v_pressed() && ctx.input(|i| i.focused) && !ctx.wants_keyboard_input();
         if (paste || paste_key) && self.paste_image() {
             // Imagen pegada en la capa de mapa de bits.
-        } else if paste {
+        } else if if !selecting && !self.frame_clip.is_empty() && cfg!(windows) { paste_key } else { paste } {
+            // Sin texto en el portapapeles del sistema egui no avisa del Ctrl+V: el bloque mira solo la tecla, y así no se
+            // inserta dos veces cuando también llega el aviso.
             if selecting {
                 self.picked_paste();
             } else {
-                self.paste_drawing();
+                self.paste_any();
             }
         }
         if selecting {

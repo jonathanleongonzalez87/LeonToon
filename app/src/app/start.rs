@@ -220,6 +220,9 @@ impl LeonApp {
                                     if home_item(ui, "Ejemplo: Animatic con bocetos (A y B)", "demo").clicked() {
                                         action = Some(6);
                                     }
+                                    if home_item(ui, "Ejemplo: saco de harina que salta", "demo").clicked() {
+                                        action = Some(7);
+                                    }
                                     for r in self.recent.clone().into_iter().take(2) {
                                         let name = r.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                                         if home_item(ui, &name, "").on_hover_text(r.display().to_string()).clicked() {
@@ -260,6 +263,7 @@ impl LeonApp {
                 }
                 Some(5) => self.pick_example(ctx, Example::StopMotion),
                 Some(6) => self.pick_example(ctx, Example::Animatic),
+                Some(7) => self.pick_example(ctx, Example::FlourSack),
                 Some(3) => {
                     self.stage = Stage::Work;
                     self.show_help = true;
@@ -296,7 +300,25 @@ impl LeonApp {
             }
             Example::StopMotion => self.open_stopmotion_demo(),
             Example::Animatic => self.open_animatic_demo(),
+            Example::FlourSack => self.open_flour_sack_demo(),
         }
+    }
+
+    /// Ejemplo de animación tradicional: el saco de harina que salta un cañón, con sus guías y el fondo en capas aparte.
+    fn open_flour_sack_demo(&mut self) {
+        let mut p: Project = match serde_json::from_slice(include_bytes!("../../assets/ejemplo_saco/salto.ltoon")) {
+            Ok(p) => p,
+            Err(e) => return self.say(format!("No se pudo abrir el ejemplo: {e}")),
+        };
+        p.sanitize();
+        p.room_set = "trad".into();
+        p.rooms = tabs_for_set("trad");
+        self.project = p;
+        self.path = None;
+        self.after_load();
+        self.stage = Stage::Work;
+        self.goto_room_kind(RoomKind::Animacion);
+        self.say("Ejemplo abierto: un saco de harina que salta un cañón. Pulsa Espacio para reproducir.");
     }
 
     /// Ejemplo de Stop Motion: las fotos de la secuencia se copian a la carpeta de datos y se abre la sala Stop Motion.

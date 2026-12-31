@@ -23,7 +23,7 @@ fn marked(fps: u32) -> Project {
 #[test]
 fn opening_an_example_with_unsaved_changes_asks_first() {
     let ctx = egui::Context::default();
-    for ex in [Example::Ball, Example::StopMotion, Example::Animatic] {
+    for ex in [Example::Ball, Example::StopMotion, Example::Animatic, Example::FlourSack] {
         let mut app = app();
         app.project = marked(7);
         app.dirty = true;
@@ -31,6 +31,18 @@ fn opening_an_example_with_unsaved_changes_asks_first() {
         assert_eq!(app.project.fps, 7, "el proyecto sin guardar no se reemplaza");
         assert!(app.dirty && app.pending.is_some(), "se pregunta qué hacer con los cambios");
     }
+}
+
+#[test]
+fn the_flour_sack_example_opens_with_its_layers_and_without_personal_brushes() {
+    let mut app = app();
+    app.open_example(Example::FlourSack);
+    let names: Vec<&str> = app.project.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names[..2], ["Saco línea", "Saco relleno"]);
+    assert_eq!(names.len(), 4);
+    assert_eq!(app.project.layers[0].keys.len(), 20);
+    assert!(app.project.layers[..2].iter().all(|l| !l.locked));
+    assert!(app.project.brush_images.is_empty() && app.project.brush_presets.is_empty());
 }
 
 #[test]

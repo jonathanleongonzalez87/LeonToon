@@ -3,6 +3,7 @@
 use crate::tracks::{Prop, Tracks};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub type Rgba = [u8; 4];
@@ -1374,6 +1375,106 @@ impl Layer {
             self.keys.insert(if up { k + 1 } else { k.saturating_sub(1) }, d);
         }
         self.tracks.shift_from(f, up);
+    }
+
+    /// Los dibujos de la capa como bloques `(entrada, duración, dibujo)`; el último dura hasta el final de la escena.
+    pub fn drawing_blocks(&self, len: u32) -> Vec<(u32, u32, Arc<Drawing>)> {
+        let mut out: Vec<(u32, u32, Arc<Drawing>)> = self.keys.iter().map(|(k, d)| (*k, 0, d.clone())).collect();
+        for i in 0..out.len() {
+            let end = out.get(i + 1).map_or(len.max(out[i].0 + 1), |n| n.0);
+            out[i].1 = end - out[i].0;
+        }
+        out
+    }
+
+    /// Como `drawing_blocks`, pero para moverlos o copiarlos: el último, que solo "sostiene" hasta el final, no arrastra esa
+    /// cola, sino que dura como el anterior (o un fotograma si es el único).
+    fn movable_blocks(&self, len: u32) -> Vec<(u32, u32, Arc<Drawing>)> {
+        let mut b = self.drawing_blocks(len);
+        let n = b.len();
+        if n > 0 {
+            let prev = if n > 1 { b[n - 2].1 } else { 1 };
+            b[n - 1].1 = b[n - 1].1.min(prev);
+        }
+        b
+    }
+
+    /// Las entradas de los dibujos que se ven en algún fotograma de `a..=b`.
+    pub fn blocks_in(&self, a: u32, b: u32, len: u32) -> BTreeSet<u32> {
+        self.drawing_blocks(len).iter().filter(|x| x.0 <= b && x.0 + x.1 > a).map(|x| x.0).collect()
+    }
+
+    /// Coloca los bloques seguidos desde `from` y devuelve la entrada de cada uno.
+    fn lay_blocks(&mut self, from: u32, blocks: impl IntoIterator<Item = (u32, Arc<Drawing>)>) -> Vec<u32> {
+        let mut f = from;
+        let mut out = Vec::new();
+        self.keys.clear();
+        for (dur, d) in blocks {
+            self.keys.insert(f, d);
+            out.push(f);
+            f += dur;
+        }
+        out
+    }
+
+    /// Mueve los dibujos elegidos (por su entrada) delante del que hoy está en el puesto `to` (o al final). El resto se corre
+    /// para hacerles sitio. Devuelve las nuevas entradas de los movidos, o `None` si nada cambia de orden.
+    pub fn move_blocks(&mut self, sel: &BTreeSet<u32>, to: usize, len: u32) -> Option<BTreeSet<u32>> {
+        let blocks = self.movable_blocks(len);
+        let first = blocks.first()?.0;
+        let mut order: Vec<usize> = (0..blocks.len()).filter(|i| !sel.contains(&blocks[*i].0)).collect();
+        let at = order.iter().filter(|i| **i < to).count();
+        let moved: Vec<usize> = (0..blocks.len()).filter(|i| sel.contains(&blocks[*i].0)).collect();
+        let n = moved.len();
+        order.splice(at..at, moved);
+        if n == 0 || order.windows(2).all(|w| w[0] < w[1]) {
+            return None;
+        }
+        let starts = self.lay_blocks(first, order.iter().map(|i| (blocks[*i].1, blocks[*i].2.clone())));
+        Some(starts[at..at + n].iter().copied().collect())
+    }
+
+    /// Copia de los dibujos elegidos con lo que dura cada uno.
+    pub fn copy_blocks(&self, sel: &BTreeSet<u32>, len: u32) -> Vec<(u32, Arc<Drawing>)> {
+        self.movable_blocks(len).into_iter().filter(|b| sel.contains(&b.0)).map(|b| (b.1, b.2)).collect()
+    }
+
+    /// Quita los dibujos elegidos y cierra el hueco.
+    pub fn remove_blocks(&mut self, sel: &BTreeSet<u32>, len: u32) {
+        let blocks = self.movable_blocks(len);
+        let Some(first) = blocks.first().map(|b| b.0) else { return };
+        self.lay_blocks(first, blocks.into_iter().filter(|b| !sel.contains(&b.0)).map(|b| (b.1, b.2)));
+    }
+
+    /// Inserta los bloques en el fotograma `at` sin borrar nada: lo posterior se corre. A mitad de un dibujo que no es el
+    /// último, entran a continuación de él. Devuelve las entradas de lo insertado.
+    pub fn insert_blocks(&mut self, clip: &[(u32, Arc<Drawing>)], at: u32, len: u32) -> BTreeSet<u32> {
+        let total: u32 = clip.iter().map(|c| c.0).sum();
+        let blocks = self.drawing_blocks(len);
+        let mut point = at;
+        let mut shift = total;
+        match blocks.first() {
+            Some(first) if at < first.0 => shift = (at + total).saturating_sub(first.0),
+            _ => {
+                if let Some((i, b)) = blocks.iter().enumerate().find(|(_, b)| at > b.0 && at < b.0 + b.1) {
+                    if i + 1 < blocks.len() {
+                        point = b.0 + b.1;
+                    }
+                }
+            }
+        }
+        let later: Vec<(u32, Arc<Drawing>)> = self.keys.split_off(&point).into_iter().collect();
+        for (k, d) in later {
+            self.keys.insert(k + shift, d);
+        }
+        let mut f = point;
+        let mut out = BTreeSet::new();
+        for (dur, d) in clip {
+            self.keys.insert(f, Arc::new((**d).clone()));
+            out.insert(f);
+            f += dur;
+        }
+        out
     }
 
     pub fn key_at_or_before(&self, f: u32) -> Option<u32> {

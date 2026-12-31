@@ -7,7 +7,9 @@ mod dialogs;
 mod history;
 mod dialogui;
 mod commands;
+mod drawstrip;
 mod edit;
+mod frames;
 mod icons;
 mod toolicons;
 mod palette;
@@ -185,6 +187,7 @@ enum Example {
     Ball,
     StopMotion,
     Animatic,
+    FlourSack,
 }
 
 #[derive(Clone)]
@@ -405,6 +408,16 @@ pub struct LeonApp {
     tab_rename: Option<(usize, String)>,
     tool: Tool,
     color: Color32,
+    /// Color y suavizado de las otras salas mientras se está en Animación.
+    pencil_outside: Option<(Color32, f32)>,
+    anim_pencil: (Color32, f32),
+    /// Dibujos elegidos (entradas) y la capa a la que pertenecen.
+    fsel: Vec<(u32, std::sync::Weak<crate::model::Drawing>)>,
+    /// Capa y cabezal con los que se eligieron.
+    fsel_at: (usize, u32),
+    /// Dibujos copiados con su duración.
+    frame_clip: Vec<(u32, std::sync::Arc<crate::model::Drawing>)>,
+    strip_tex: drawstrip::ThumbCache,
     fill_color: Color32,
     fill_shapes: bool,
     brush_size: f32,
@@ -870,6 +883,12 @@ impl LeonApp {
             tab_rename: None,
             tool: match std::env::var("LEONTOON_TOOL").as_deref() { Ok("lapiz") => Tool::Vector, Ok("pluma") => Tool::Pen, Ok("seleccion") => Tool::Select, Ok("borrador") => Tool::Eraser, _ => Tool::Brush },
             color: Color32::from_rgb(20, 20, 24),
+            pencil_outside: None,
+            anim_pencil: frames::ANIM_PENCIL,
+            fsel: Default::default(),
+            fsel_at: (0, 0),
+            frame_clip: Vec::new(),
+            strip_tex: Default::default(),
             fill_color: Color32::from_rgb(253, 216, 53),
             fill_shapes: false,
             brush_size: 8.0,
@@ -1232,6 +1251,7 @@ impl LeonApp {
         self.xs_horizontal = def.tl_horizontal;
         // La tira del storyboard no sigue sonando fuera de su sala.
         self.story_playing = false;
+        self.swap_pencil(set == "trad" && self.room_kind() == RoomKind::Animacion);
         // Animación en bruto (tradicional): papel cebolla a la vista y la prueba en bucle.
         if set == "trad" && self.room_kind() == RoomKind::Animacion {
             self.onion = true;
@@ -1366,6 +1386,8 @@ impl LeonApp {
         self.sm_tex.clear();
         self.sm_failed.clear();
         self.sm_ui = Default::default();
+        self.swap_pencil(false);
+        self.fsel.clear();
         self.adopt_project_brush();
         self.undo.clear();
         self.redo.clear();
