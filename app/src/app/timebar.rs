@@ -50,7 +50,13 @@ impl LeonApp {
             ui.spacing_mut().item_spacing.x = 6.0;
             let n = self.project.length;
             let (a, b) = self.project.range.map_or((1, n), |r| (r.0 + 1, r.1 + 1));
-            if self.xs_horizontal {
+            // En una cabecera estrecha se quitan cosas antes de que se encimen: primero el rango, después los botones
+            // secundarios y al final el contador. Reproducir y avanzar de a uno se quedan siempre.
+            let room = ui.available_width();
+            let counter = self.time_text(self.frame, n).chars().count() as f32 * 7.3 + 12.0;
+            let show_counter = room >= counter + 75.0;
+            let extras = room >= counter + 170.0;
+            if self.xs_horizontal && room >= counter + 290.0 {
                 ui.label(RichText::new(format!("Inicio {a}  Fin {b}")).size(11.5).color(MU));
             }
             if wide {
@@ -74,24 +80,28 @@ impl LeonApp {
                     self.xs_zoom = zmin;
                 }
             }
-            self.time_counter(ui, self.frame, n, 12.0);
+            if show_counter {
+                self.time_counter(ui, self.frame, n, 12.0);
+            }
             ui.spacing_mut().item_spacing.x = 1.0;
-            let auto = self.obj_mode && matches!(self.tool, Tool::Select | Tool::RotateObj | Tool::Anchor);
-            let (dot, dot_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-            ui.painter().circle_filled(dot.center(), 5.0, if auto { Color32::from_rgb(0xe0, 0x40, 0x30) } else { MU });
-            if dot_resp
-                .on_hover_text("Animación automática: en modo objeto, mover, girar o escalar crea claves en el cuadro actual")
-                .clicked()
-            {
-                if !self.obj_mode {
-                    self.toggle_mode();
+            if extras {
+                let auto = self.obj_mode && matches!(self.tool, Tool::Select | Tool::RotateObj | Tool::Anchor);
+                let (dot, dot_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                ui.painter().circle_filled(dot.center(), 5.0, if auto { Color32::from_rgb(0xe0, 0x40, 0x30) } else { MU });
+                if dot_resp
+                    .on_hover_text("Animación automática: en modo objeto, mover, girar o escalar crea claves en el cuadro actual")
+                    .clicked()
+                {
+                    if !self.obj_mode {
+                        self.toggle_mode();
+                    }
+                    self.tool = Tool::Select;
                 }
-                self.tool = Tool::Select;
+                if icon_button(ui, 22.0, self.loop_play, "Bucle", draw_loop).clicked() {
+                    self.loop_play = !self.loop_play;
+                }
             }
-            if icon_button(ui, 22.0, self.loop_play, "Bucle", draw_loop).clicked() {
-                self.loop_play = !self.loop_play;
-            }
-            if icon_button(ui, 22.0, false, "Último cuadro (Fin)", draw_last).clicked() {
+            if extras && icon_button(ui, 22.0, false, "Último cuadro (Fin)", draw_last).clicked() {
                 self.playing = false;
                 self.frame = self.project.range.map_or(n - 1, |r| r.1);
             }
@@ -112,7 +122,7 @@ impl LeonApp {
             if icon_button(ui, 22.0, false, "Cuadro anterior ( , )", draw_prev).clicked() {
                 self.step(-1);
             }
-            if icon_button(ui, 22.0, false, "Primer cuadro (Inicio)", draw_first).clicked() {
+            if extras && icon_button(ui, 22.0, false, "Primer cuadro (Inicio)", draw_first).clicked() {
                 self.playing = false;
                 self.frame = self.project.range.map_or(0, |r| r.0);
             }

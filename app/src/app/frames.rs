@@ -88,11 +88,13 @@ impl LeonApp {
         let total: u32 = clip.iter().map(|c| c.0).sum();
         let new = self.project.layers[self.cl].insert_blocks(&clip, at, len);
         let first = new.first().copied().unwrap_or(at);
+        let before = self.project.length;
         self.grow_to_fit(first + total);
         self.frame = first;
         self.sel = None;
         self.set_frame_sel(new);
-        self.say(format!("{} dibujo(s) insertado(s) en el fotograma {}", clip.len(), first + 1));
+        let grew = if self.project.length > before { format!(". La escena se alargó a {} fotogramas", self.project.length) } else { String::new() };
+        self.say(format!("{} dibujo(s) insertado(s) en el fotograma {}{grew}", clip.len(), first + 1));
     }
 
     /// Fija de qué fotograma a cuál se reproduce (desde 0, ambos incluidos). Toda la escena es no tener rango.
@@ -252,6 +254,55 @@ mod tests {
         assert!(app.frame_sel().is_empty(), "lejos de lo elegido no hay elección");
         app.cut_any();
         assert_eq!(app.layer().keys.len(), 2, "corta el del cabezal");
+    }
+
+    #[test]
+    fn supr_quita_todos_los_elegidos_y_se_deshace_de_una() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].keys = layer(&[0, 4, 8, 12]).0.keys;
+        (app.project.length, app.frame) = (16, 4);
+        app.set_frame_sel(set(&[4, 12]));
+        app.delete_key();
+        assert_eq!(app.layer().keys.keys().copied().collect::<Vec<_>>(), [0, 8]);
+        assert_eq!(app.project.length, 16, "la escena no se acorta");
+        app.do_undo();
+        assert_eq!(app.layer().keys.len(), 4);
+    }
+
+    /// Pulsa Supr como lo haría el teclado.
+    fn press_delete(app: &mut LeonApp) {
+        let ctx = egui::Context::default();
+        let event = egui::Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let _ = ctx.run(egui::RawInput { events: vec![event], ..Default::default() }, |ctx| app.handle_shortcuts(ctx));
+    }
+
+    #[test]
+    fn supr_borra_el_dibujo_que_se_ve_aunque_no_sea_su_primer_fotograma() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].keys = layer(&[0, 4, 8]).0.keys;
+        (app.project.length, app.frame) = (12, 6);
+        press_delete(&mut app);
+        assert_eq!(app.layer().keys.keys().copied().collect::<Vec<_>>(), [0, 8]);
+    }
+
+    #[test]
+    fn supr_borra_con_la_herramienta_de_seleccion_en_una_capa_de_mapa_de_bits() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].kind = crate::model::LayerKind::Bitmap;
+        app.project.layers[0].keys = layer(&[0, 4]).0.keys;
+        (app.project.length, app.frame) = (8, 4);
+        (app.tool, app.obj_mode) = (Tool::Select, false);
+        press_delete(&mut app);
+        assert_eq!(app.layer().keys.len(), 1, "sin zona marcada, Supr borra el dibujo");
     }
 
     #[test]

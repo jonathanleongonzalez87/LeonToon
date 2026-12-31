@@ -76,7 +76,15 @@ impl LeonApp {
         let follow = ui.data(|d| d.get_temp::<(usize, Option<u32>)>(follow_id)) != Some((self.cl, shown));
         ui.data_mut(|d| d.insert_temp(follow_id, (self.cl, shown)));
         let drag_id = ui.id().with("strip_drag");
-        let dragging = ui.data(|d| d.get_temp::<bool>(drag_id)).unwrap_or(false);
+        // El arrastre en curso: si mueve lo elegido (o si va eligiendo) y desde qué dibujo empezó.
+        let mut drag = ui.data(|d| d.get_temp::<(bool, u32)>(drag_id));
+        // Esc cancela lo que se está moviendo.
+        if drag.is_some_and(|d| d.0) && ui.input(|i| i.key_down(egui::Key::Escape)) {
+            ui.data_mut(|d| d.remove::<(bool, u32)>(drag_id));
+            drag = None;
+            self.say("Movimiento cancelado");
+        }
+        let dragging = drag.is_some();
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let released = ui.input(|i| i.pointer.primary_released());
         let mut drop_at: Option<usize> = None;
@@ -99,10 +107,14 @@ impl LeonApp {
                         ui.scroll_to_rect(rect, None);
                     }
                     if resp.drag_started() {
-                        if !self.frame_sel().contains(start) {
+                        let moving = self.frame_sel().contains(start);
+                        if !moving {
+                            self.playing = false;
+                            self.frame = *start;
+                            self.sel = None;
                             self.set_frame_sel([*start].into());
                         }
-                        ui.data_mut(|d| d.insert_temp(drag_id, true));
+                        ui.data_mut(|d| d.insert_temp(drag_id, (moving, *start)));
                     }
                     if resp.clicked() {
                         act = Some((0, *start));
@@ -120,10 +132,15 @@ impl LeonApp {
                         }
                     });
                     if let Some(p) = pointer.filter(|p| dragging && rect.expand(2.0).contains(*p) && clip.contains(*p)) {
-                        let after = p.x > rect.center().x;
-                        drop_at = Some(if after { i + 1 } else { i });
-                        let x = if after { rect.max.x + 2.0 } else { rect.min.x - 2.0 };
-                        ui.painter().vline(x, rect.y_range(), stk(3.0, ACCENT));
+                        if let Some((false, anchor)) = drag {
+                            let (a, b) = (anchor.min(*start), anchor.max(*start));
+                            self.set_frame_sel(blocks.iter().map(|x| x.0).filter(|k| (a..=b).contains(k)).collect());
+                        } else {
+                            let after = p.x > rect.center().x;
+                            drop_at = Some(if after { i + 1 } else { i });
+                            let x = if after { rect.max.x + 2.0 } else { rect.min.x - 2.0 };
+                            ui.painter().vline(x, rect.y_range(), stk(3.0, ACCENT));
+                        }
                     }
                     if !ui.is_rect_visible(rect) {
                         continue;
@@ -139,14 +156,15 @@ impl LeonApp {
                     if shown == Some(*start) {
                         p.rect_stroke(rect, 4.0, stk(2.0, ACCENT), EStrokeKind::Inside);
                     }
-                    let text = format!("f {} · ×{}", start + 1, dur);
+                    // El último dura hasta que acaba la escena: se dice hasta qué fotograma, para no leerlo como su ritmo.
+                    let text = if i + 1 == blocks.len() && *dur > 1 { format!("f {} · hasta f {}", start + 1, start + dur) } else { format!("f {} · ×{}", start + 1, dur) };
                     p.text(Pos2::new(rect.center().x, img.max.y + LABEL_H * 0.5 + 1.0), Align2::CENTER_CENTER, text, FontId::proportional(11.0), if picked { Color32::WHITE } else { TX });
-                    resp.on_hover_text("Clic: ir · Mayús: rango · Ctrl: sueltos · arrastrar: mover");
+                    resp.on_hover_text("Clic: ir · Mayús: rango · Ctrl: sueltos · arrastrar: elegir, o mover lo elegido");
                 }
             });
         });
         if dragging && released {
-            ui.data_mut(|d| d.remove::<bool>(drag_id));
+            ui.data_mut(|d| d.remove::<(bool, u32)>(drag_id));
             if let Some(to) = drop_at {
                 self.move_frames(to);
             }
