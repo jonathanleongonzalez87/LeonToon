@@ -48,14 +48,19 @@ impl LeonApp {
         }
     }
 
-    /// Contador «posición / duración»; un clic cambia el formato (código de tiempo, fotogramas, segundos).
-    pub(super) fn time_counter(&mut self, ui: &mut egui::Ui, frame: u32, total: u32, size: f32) {
+    /// El texto del contador, según el formato elegido (sirve también para saber si cabe).
+    pub(super) fn time_text(&self, frame: u32, total: u32) -> String {
         let fps = self.project.fps.max(1) as f32;
-        let text = match self.time_mode {
+        match self.time_mode {
             TimeMode::Timecode => format!("{} / {}", self.tc(frame), self.tc(total)),
             TimeMode::Frames => format!("{:>5} / {:>5}", frame + 1, total),
             TimeMode::Seconds => format!("{:>7.2} / {:>7.2} s", frame as f32 / fps, total as f32 / fps),
-        };
+        }
+    }
+
+    /// Contador «posición / duración»; un clic cambia el formato (código de tiempo, fotogramas, segundos).
+    pub(super) fn time_counter(&mut self, ui: &mut egui::Ui, frame: u32, total: u32, size: f32) {
+        let text = self.time_text(frame, total);
         let r = ui.add(egui::Label::new(RichText::new(text).monospace().size(size).color(TX).strong()).sense(Sense::click()));
         if r.on_hover_text("Clic: cambia el formato del tiempo (código de tiempo HH:MM:SS:FF, fotogramas o segundos)").clicked() {
             self.time_mode = self.time_mode.next();

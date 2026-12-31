@@ -156,7 +156,8 @@ impl LeonApp {
                     if shown == Some(*start) {
                         p.rect_stroke(rect, 4.0, stk(2.0, ACCENT), EStrokeKind::Inside);
                     }
-                    let text = format!("f {} · ×{}", start + 1, dur);
+                    // El último dura hasta que acaba la escena: se dice hasta qué fotograma, para no leerlo como su ritmo.
+                    let text = if i + 1 == blocks.len() && *dur > 1 { format!("f {} · hasta f {}", start + 1, start + dur) } else { format!("f {} · ×{}", start + 1, dur) };
                     p.text(Pos2::new(rect.center().x, img.max.y + LABEL_H * 0.5 + 1.0), Align2::CENTER_CENTER, text, FontId::proportional(11.0), if picked { Color32::WHITE } else { TX });
                     resp.on_hover_text("Clic: ir · Mayús: rango · Ctrl: sueltos · arrastrar: elegir, o mover lo elegido");
                 }

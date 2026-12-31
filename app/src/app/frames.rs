@@ -88,11 +88,13 @@ impl LeonApp {
         let total: u32 = clip.iter().map(|c| c.0).sum();
         let new = self.project.layers[self.cl].insert_blocks(&clip, at, len);
         let first = new.first().copied().unwrap_or(at);
+        let before = self.project.length;
         self.grow_to_fit(first + total);
         self.frame = first;
         self.sel = None;
         self.set_frame_sel(new);
-        self.say(format!("{} dibujo(s) insertado(s) en el fotograma {}", clip.len(), first + 1));
+        let grew = if self.project.length > before { format!(". La escena se alargó a {} fotogramas", self.project.length) } else { String::new() };
+        self.say(format!("{} dibujo(s) insertado(s) en el fotograma {}{grew}", clip.len(), first + 1));
     }
 
     /// Fija de qué fotograma a cuál se reproduce (desde 0, ambos incluidos). Toda la escena es no tener rango.
