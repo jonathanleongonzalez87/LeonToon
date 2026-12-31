@@ -30,7 +30,34 @@ impl LeonApp {
         Some(id)
     }
 
+    /// Cabecera de la tira: de qué fotograma a cuál se reproduce.
+    fn strip_range_bar(&mut self, ui: &mut egui::Ui) {
+        let hr = self.slot_head(ui);
+        let mut h = ui.new_child(egui::UiBuilder::new().max_rect(hr).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        h.spacing_mut().item_spacing.x = 5.0;
+        let n = self.project.length.max(1);
+        let (mut a, mut b) = self.project.range.map_or((1, n), |r| (r.0 + 1, r.1 + 1));
+        h.label(RichText::new("Reproducir de").size(11.5).color(MU));
+        let ra = h.add(egui::DragValue::new(&mut a).range(1..=n));
+        h.label(RichText::new("a").size(11.5).color(MU));
+        let rb = h.add(egui::DragValue::new(&mut b).range(1..=n));
+        if ra.changed() {
+            self.set_play_range(a - 1, b.max(a) - 1);
+        } else if rb.changed() {
+            self.set_play_range(a.min(b) - 1, b - 1);
+        }
+        h.checkbox(&mut self.loop_play, "Bucle");
+        let picked = !self.frame_sel().is_empty();
+        if h.add_enabled(picked, egui::Button::new("Lo elegido")).on_hover_text("Reproducir en bucle solo los dibujos elegidos").on_disabled_hover_text("Elige dibujos en la tira o en la hoja").clicked() {
+            self.range_from_selection();
+        }
+        if h.add_enabled(self.project.range.is_some(), egui::Button::new("Toda la escena")).clicked() {
+            self.set_play_range(0, n - 1);
+        }
+    }
+
     pub(super) fn drawing_strip(&mut self, ui: &mut egui::Ui) {
+        self.strip_range_bar(ui);
         // Las miniaturas de dibujos que ya no existen se sueltan.
         self.strip_tex.retain(|_, (w, _)| w.strong_count() > 0);
         let blocks = self.layer().drawing_blocks(self.project.length);

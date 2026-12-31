@@ -483,7 +483,7 @@ impl Editor {
     }
     /// Editores que traen su propia cabecera: ellos mismos piden el selector de editor (`slot_head`).
     pub(crate) fn own_header(self) -> bool {
-        matches!(self, Editor::Timeline | Editor::Montage | Editor::Layers | Editor::SmStrip)
+        matches!(self, Editor::Timeline | Editor::Montage | Editor::Layers | Editor::SmStrip | Editor::Drawings)
     }
     /// Editores que reparten su espacio y su desplazamiento ellos mismos: no van dentro del marco con margen del hueco.
     pub(crate) fn scrolls_itself(self) -> bool {

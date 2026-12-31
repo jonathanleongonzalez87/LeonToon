@@ -95,6 +95,31 @@ impl LeonApp {
         self.say(format!("{} dibujo(s) insertado(s) en el fotograma {}", clip.len(), first + 1));
     }
 
+    /// Fija de qué fotograma a cuál se reproduce (desde 0, ambos incluidos). Toda la escena es no tener rango.
+    pub(super) fn set_play_range(&mut self, a: u32, b: u32) {
+        let last = self.project.length.saturating_sub(1);
+        let a = a.min(last);
+        let b = b.clamp(a, last);
+        let range = (a != 0 || b != last).then_some((a, b));
+        if self.project.range != range {
+            self.project.range = range;
+            self.dirty = true;
+        }
+    }
+
+    /// Reproducir solo lo elegido: del primer dibujo elegido al final del último, en bucle.
+    pub(super) fn range_from_selection(&mut self) {
+        let sel = self.frame_sel();
+        let blocks = self.layer().drawing_blocks(self.project.length);
+        let mut picked = blocks.iter().filter(|b| sel.contains(&b.0));
+        let Some(first) = picked.next() else { return };
+        let end = picked.next_back().unwrap_or(first);
+        let (a, b) = (first.0, end.0 + end.1 - 1);
+        self.set_play_range(a, b);
+        self.loop_play = true;
+        self.say(format!("Se reproduce del fotograma {} al {}", a + 1, b + 1));
+    }
+
     /// Mueve los dibujos elegidos delante del puesto `to`.
     pub(super) fn move_frames(&mut self, to: usize) {
         let sel = self.frame_sel();
@@ -227,6 +252,23 @@ mod tests {
         assert!(app.frame_sel().is_empty(), "lejos de lo elegido no hay elección");
         app.cut_any();
         assert_eq!(app.layer().keys.len(), 2, "corta el del cabezal");
+    }
+
+    #[test]
+    fn reproducir_lo_elegido_y_volver_a_toda_la_escena() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].keys = layer(&[0, 4, 8, 12]).0.keys;
+        (app.project.length, app.frame) = (20, 4);
+        app.set_frame_sel(set(&[4, 8]));
+        app.range_from_selection();
+        assert_eq!((app.project.range, app.loop_play), (Some((4, 11)), true));
+        assert_eq!(app.play_bounds(), (4, 11));
+        app.set_play_range(0, 19);
+        assert_eq!(app.project.range, None);
+        app.set_play_range(9, 2);
+        assert_eq!(app.project.range, Some((9, 9)), "el final nunca queda antes del inicio");
     }
 
     #[test]

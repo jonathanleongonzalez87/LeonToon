@@ -175,7 +175,7 @@ impl LeonApp {
         } else {
             // La tira de dibujos (sala Animación) va debajo del visor.
             let view = if self.has_slot(Slot::Strip) {
-                let h = 132.0f32.min(view.height() * 0.3);
+                let h = 140.0f32.min(view.height() * 0.3);
                 self.draw_slot(ui, Rect::from_min_max(Pos2::new(view.min.x, view.max.y - h), view.max), Slot::Strip);
                 Rect::from_min_max(view.min, Pos2::new(view.max.x, view.max.y - h - gap))
             } else {
