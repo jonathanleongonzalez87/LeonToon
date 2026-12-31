@@ -1,6 +1,6 @@
 # Pendientes (14 de diciembre de 2026)
 
-Estado: versión **0.11.0** preparada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
+Estado: versión **0.11.1** preparada, `main` al día. Reglas de trabajo en `CLAUDE.md`/memoria: cada cambio = Issue + PR (`Refs #N`), no cerrar Issues sin que la persona lo diga, respuestas en español.
 
 Hecho en 0.5.0: pegar imágenes y selección de píxeles (mover, escalar, girar), capa sólida, reproducción y código de tiempo en las líneas de tiempo, capa Time Code, subtítulos del animatic, título del PDF.
 
@@ -15,6 +15,8 @@ Hecho en 0.8.0: capas de video con su audio enlazado, salas por tipo de trabajo 
 Hecho en 0.9.0: cinco casos de pérdida de trabajo (#28), menos memoria al guardar y deshacer (#30) y exportar con el look de la mesa (#32).
 
 Hecho en 0.10.0: menos memoria y carga al exportar (#36), storyboard en la sala Exportar y opciones del PDF (#37), botones y diálogos modales (#38) y selección múltiple de planos (#39). Pendiente: decodificar los dibujos bajo demanda al abrir proyectos.
+
+Hecho en 0.11.1: pulido de la sala Animación (Supr borra todo lo elegido y el dibujo visible, arrastrar selecciona o mueve, línea de destino y Esc, aviso al alargar la escena y encabezado de tiempo sin encimarse).
 
 Hecho en 0.11.0: sala Animación (lápiz de boceto, tira de dibujos, mover, copiar y pegar fotogramas, y rango de reproducción a la vista) y el ejemplo del saco de harina en la pantalla de inicio.
 
