@@ -187,6 +187,7 @@ enum Example {
     Ball,
     StopMotion,
     Animatic,
+    FlourSack,
 }
 
 #[derive(Clone)]
