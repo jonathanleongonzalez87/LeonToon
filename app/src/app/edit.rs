@@ -1073,8 +1073,9 @@ impl LeonApp {
         let paste_key = ctrl_v_pressed() && ctx.input(|i| i.focused) && !ctx.wants_keyboard_input();
         if (paste || paste_key) && self.paste_image() {
             // Imagen pegada en la capa de mapa de bits.
-        } else if paste || (paste_key && !selecting && !self.frame_clip.is_empty()) {
-            // Sin texto en el portapapeles del sistema egui no avisa del Ctrl+V: por eso el bloque mira también la tecla.
+        } else if if !selecting && !self.frame_clip.is_empty() && cfg!(windows) { paste_key } else { paste } {
+            // Sin texto en el portapapeles del sistema egui no avisa del Ctrl+V: el bloque mira solo la tecla, y así no se
+            // inserta dos veces cuando también llega el aviso.
             if selecting {
                 self.picked_paste();
             } else {
