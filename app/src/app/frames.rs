@@ -2,29 +2,48 @@
 
 use super::*;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// El lápiz con el que se entra a la sala Animación: azul y con poco suavizado.
 pub(super) const ANIM_PENCIL: (Color32, f32) = (Color32::from_rgb(64, 132, 214), 0.12);
 
 impl LeonApp {
-    /// Los dibujos elegidos de la capa activa (por su entrada).
+    /// Los dibujos elegidos de la capa activa (por su entrada). La elección solo vale mientras siga a la vista: misma capa,
+    /// mismo cabezal y los mismos dibujos en su sitio. Así Ctrl+X nunca actúa sobre algo que ya no se está mirando.
     pub(super) fn frame_sel(&self) -> BTreeSet<u32> {
-        if self.fsel_layer != self.cl {
+        if self.fsel_at != (self.cl, self.frame) {
             return BTreeSet::new();
         }
-        self.fsel.iter().copied().filter(|k| self.layer().keys.contains_key(k)).collect()
+        let keys = &self.layer().keys;
+        let same = self.fsel.iter().all(|(k, d)| keys.get(k).is_some_and(|x| std::ptr::eq(Arc::as_ptr(x), d.as_ptr())));
+        if same {
+            self.fsel.iter().map(|f| f.0).collect()
+        } else {
+            BTreeSet::new()
+        }
     }
 
+    /// Elige dibujos (llamar con el cabezal ya en su sitio).
     pub(super) fn set_frame_sel(&mut self, sel: BTreeSet<u32>) {
-        self.fsel_layer = self.cl;
-        self.fsel = sel;
+        self.fsel_at = (self.cl, self.frame);
+        let keys = &self.project.layers[self.cl].keys;
+        self.fsel = sel.iter().filter_map(|k| keys.get(k).map(|d| (*k, Arc::downgrade(d)))).collect();
+    }
+
+    /// Lo que copiar o cortar toma: lo elegido o, sin elección, el dibujo que se ve en el cabezal.
+    fn frames_to_take(&self) -> BTreeSet<u32> {
+        let sel = self.frame_sel();
+        if !sel.is_empty() {
+            return sel;
+        }
+        self.layer().key_at_or_before(self.frame).into_iter().collect()
     }
 
     /// Ctrl+C: los dibujos elegidos, o el del cabezal.
     pub(super) fn copy_any(&mut self) {
-        let sel = self.frame_sel();
+        let sel = self.frames_to_take();
         if sel.is_empty() {
-            self.copy_drawing();
+            self.say("No hay dibujo que copiar");
             return;
         }
         let clip = self.layer().copy_blocks(&sel, self.project.length);
@@ -34,11 +53,14 @@ impl LeonApp {
         self.frame_clip = clip;
     }
 
-    /// Ctrl+X: copia los elegidos y cierra el hueco. Sin elección, solo copia (como hasta ahora).
+    /// Ctrl+X: copia y cierra el hueco.
     pub(super) fn cut_any(&mut self) {
-        let sel = self.frame_sel();
-        if sel.is_empty() || self.locked() {
-            self.copy_any();
+        let sel = self.frames_to_take();
+        if sel.is_empty() {
+            self.say("No hay dibujo que cortar");
+            return;
+        }
+        if self.locked() {
             return;
         }
         self.copy_any();
@@ -53,6 +75,7 @@ impl LeonApp {
     /// Ctrl+V: un bloque copiado se inserta desde el cabezal; un dibujo suelto se pega como siempre.
     pub(super) fn paste_any(&mut self) {
         if self.frame_clip.is_empty() {
+            // Nada copiado en fotogramas: el aviso de siempre.
             self.paste_drawing();
             return;
         }
@@ -126,7 +149,6 @@ impl LeonApp {
 mod tests {
     use super::*;
     use crate::model::{Drawing, Layer};
-    use std::sync::Arc;
 
     /// Una capa con dibujos en las entradas dadas, y la lista (para reconocerlos por su puntero).
     fn layer(keys: &[u32]) -> (Layer, Vec<Arc<Drawing>>) {
@@ -186,6 +208,25 @@ mod tests {
         assert_eq!(map(&l, &ds), [(0, 99), (4, 0), (8, 99), (12, 1)]);
         // A mitad del último, en el cabezal.
         assert_eq!(l.insert_blocks(&clip, 20, 40), set(&[20]));
+    }
+
+    #[test]
+    fn copiar_y_pegar_sin_eleccion_inserta_y_la_eleccion_no_sobrevive_al_mover_el_cabezal() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].keys = layer(&[0, 4]).0.keys;
+        (app.project.length, app.frame) = (8, 0);
+        app.copy_any();
+        app.frame = 4;
+        app.paste_any();
+        assert_eq!(app.layer().keys.keys().copied().collect::<Vec<_>>(), [0, 4, 8], "pegar inserta, no pisa");
+        assert_eq!(app.frame_sel(), set(&[4]));
+        app.frame = 8;
+        assert!(app.frame_sel().is_empty(), "lejos de lo elegido no hay elección");
+        app.cut_any();
+        assert_eq!(app.layer().keys.len(), 2, "corta el del cabezal");
     }
 
     #[test]

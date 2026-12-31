@@ -411,8 +411,9 @@ pub struct LeonApp {
     pencil_outside: Option<(Color32, f32)>,
     anim_pencil: (Color32, f32),
     /// Dibujos elegidos (entradas) y la capa a la que pertenecen.
-    fsel: std::collections::BTreeSet<u32>,
-    fsel_layer: usize,
+    fsel: Vec<(u32, std::sync::Weak<crate::model::Drawing>)>,
+    /// Capa y cabezal con los que se eligieron.
+    fsel_at: (usize, u32),
     /// Dibujos copiados con su duración.
     frame_clip: Vec<(u32, std::sync::Arc<crate::model::Drawing>)>,
     strip_tex: drawstrip::ThumbCache,
@@ -884,7 +885,7 @@ impl LeonApp {
             pencil_outside: None,
             anim_pencil: frames::ANIM_PENCIL,
             fsel: Default::default(),
-            fsel_layer: 0,
+            fsel_at: (0, 0),
             frame_clip: Vec::new(),
             strip_tex: Default::default(),
             fill_color: Color32::from_rgb(253, 216, 53),
@@ -1384,6 +1385,8 @@ impl LeonApp {
         self.sm_tex.clear();
         self.sm_failed.clear();
         self.sm_ui = Default::default();
+        self.swap_pencil(false);
+        self.fsel.clear();
         self.adopt_project_brush();
         self.undo.clear();
         self.redo.clear();

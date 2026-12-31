@@ -421,9 +421,12 @@ impl LeonApp {
                 Hit::Cell(li, f) => {
                     self.playing = false;
                     let block = self.project.layers[li].key_at_or_before(f);
+                    // Lo elegido se mira antes de mover el cabezal, y la nueva elección se anota con él ya en su sitio.
+                    let before = if li == self.cl { self.frame_sel() } else { Default::default() };
+                    self.frame = f;
                     if pressed && ctrl {
                         // Ctrl: suma o quita ese dibujo.
-                        let mut set = if li == self.cl { self.frame_sel() } else { Default::default() };
+                        let mut set = before;
                         if let Some(k) = block {
                             if !set.remove(&k) {
                                 set.insert(k);
@@ -432,8 +435,12 @@ impl LeonApp {
                         self.cl = li;
                         self.sel = None;
                         self.set_frame_sel(set);
-                    } else if pressed && !shift && li == self.cl && block.is_some_and(|k| self.frame_sel().contains(&k)) {
-                        // Se pulsó sobre lo elegido: empieza a moverse.
+                    } else if pressed && !shift && block.is_some_and(|k| before.contains(&k) || (k == f && !self.project.layers[li].locked)) {
+                        // Se pulsó sobre lo elegido o sobre la entrada de un dibujo: empieza a moverse.
+                        let set = if block.is_some_and(|k| before.contains(&k)) { before } else { block.into_iter().collect() };
+                        self.cl = li;
+                        self.sel = None;
+                        self.set_frame_sel(set);
                         ui.data_mut(|d| d.insert_temp(ui.id().with("xs_move"), f));
                     } else if ctrl {
                     } else if pressed {
@@ -459,7 +466,6 @@ impl LeonApp {
                             self.set_frame_sel(if set.len() > 1 { set } else { Default::default() });
                         }
                     }
-                    self.frame = f;
                 }
                 Hit::Frame(f) => {
                     self.playing = false;

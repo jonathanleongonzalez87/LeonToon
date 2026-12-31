@@ -35,7 +35,7 @@ impl LeonApp {
         self.strip_tex.retain(|_, (w, _)| w.strong_count() > 0);
         let blocks = self.layer().drawing_blocks(self.project.length);
         if blocks.is_empty() {
-            ui.centered_and_justified(|ui| ui.label(RichText::new("La capa activa no tiene dibujos todavía.").color(MU)));
+            ui.centered_and_justified(|ui| ui.label(RichText::new("Esta capa no tiene dibujos. Dibuja en el visor para crear el primero.").color(MU)));
             return;
         }
         let area = ui.available_rect_before_wrap();
@@ -58,6 +58,14 @@ impl LeonApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let clip = ui.clip_rect();
+                // Arrastrando cerca de un borde, la tira se desplaza para alcanzar lo que no se ve.
+                if let Some(p) = pointer.filter(|p| dragging && clip.y_range().contains(p.y)) {
+                    let step = if p.x > clip.max.x - 40.0 { -14.0 } else if p.x < clip.min.x + 40.0 { 14.0 } else { 0.0 };
+                    if step != 0.0 {
+                        ui.scroll_with_delta(Vec2::new(step, 0.0));
+                        ui.ctx().request_repaint();
+                    }
+                }
                 for (i, (start, dur, d)) in blocks.iter().enumerate() {
                     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
                     if follow && shown == Some(*start) {

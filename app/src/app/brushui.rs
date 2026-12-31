@@ -45,7 +45,7 @@ impl LeonApp {
             params: self.brush,
             size: self.brush_size,
             opacity: self.stroke_opacity,
-            smoothing: self.smoothing,
+            smoothing: self.pencil_outside.map_or(self.smoothing, |o| o.1),
             tip: self.brush_tip_img.as_ref().map(|i| i.id.clone()),
             texture: self.brush_tex_img.as_ref().map(|i| i.id.clone()),
         }

@@ -94,18 +94,6 @@ impl LeonApp {
         self.say("Fotograma quitado");
     }
 
-    pub(super) fn copy_drawing(&mut self) {
-        match self.layer().drawing_at(self.frame) {
-            Some(d) => {
-                self.clipboard = Some(d.clone());
-                self.frame_clip.clear();
-                self.clip_stale = clip_image_hash();
-                self.say("Dibujo copiado");
-            }
-            None => self.say("No hay dibujo que copiar"),
-        }
-    }
-
     pub(super) fn paste_drawing(&mut self) {
         let Some(d) = self.clipboard.clone() else {
             self.say("Primero copia un dibujo");

@@ -254,6 +254,8 @@ impl LeonApp {
 
     /// Copia lo elegido; devuelve false si no había selección.
     pub(super) fn picked_copy(&mut self) -> bool {
+        // Lo último copiado manda: el bloque de fotogramas anterior deja de pegarse.
+        self.frame_clip.clear();
         if self.layer().kind == LayerKind::Bitmap {
             return self.rsel_copy();
         }

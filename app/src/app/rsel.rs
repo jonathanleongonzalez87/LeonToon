@@ -207,6 +207,8 @@ impl LeonApp {
     }
 
     pub(super) fn rsel_copy(&mut self) -> bool {
+        // Lo último copiado manda: el bloque de fotogramas anterior deja de pegarse.
+        self.frame_clip.clear();
         let Some(b) = self.rsel_rect() else { return false };
         let Some(pm) = self.layer().drawing_at(self.frame).and_then(|d| d.raster.as_ref()).and_then(|r| region(r, b)) else {
             self.say("No hay píxeles que copiar");
