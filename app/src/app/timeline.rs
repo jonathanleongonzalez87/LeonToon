@@ -444,13 +444,15 @@ impl LeonApp {
                         ui.data_mut(|d| d.insert_temp(ui.id().with("xs_move"), f));
                     } else if ctrl {
                     } else if pressed {
-                        if shift && self.sel.map_or(false, |s| s.0 == li) {
-                            let (_, a, _) = self.sel.unwrap();
-                            self.sel = Some((li, a.min(f), a.max(f)));
-                        } else {
-                            self.sel = Some((li, f, f));
-                            ui.data_mut(|d| d.insert_temp(ui.id().with("xs_anchor"), f));
-                        }
+                        // Mayús extiende desde el tramo marcado o, tras elegir con Ctrl, desde el primer dibujo elegido.
+                        let from = match self.sel {
+                            _ if !shift => None,
+                            Some((l, a, _)) if l == li => Some(a),
+                            _ => before.first().copied(),
+                        };
+                        let a = from.unwrap_or(f);
+                        self.sel = Some((li, a.min(f), a.max(f)));
+                        ui.data_mut(|d| d.insert_temp(ui.id().with("xs_anchor"), a));
                         self.cl = li;
                         // Con Mayús, los dibujos del rango quedan elegidos; con un clic simple, ninguno.
                         let set = match self.sel {

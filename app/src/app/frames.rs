@@ -255,6 +255,22 @@ mod tests {
     }
 
     #[test]
+    fn supr_quita_todos_los_elegidos_y_se_deshace_de_una() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].keys = layer(&[0, 4, 8, 12]).0.keys;
+        (app.project.length, app.frame) = (16, 4);
+        app.set_frame_sel(set(&[4, 12]));
+        app.delete_key();
+        assert_eq!(app.layer().keys.keys().copied().collect::<Vec<_>>(), [0, 8]);
+        assert_eq!(app.project.length, 16, "la escena no se acorta");
+        app.do_undo();
+        assert_eq!(app.layer().keys.len(), 4);
+    }
+
+    #[test]
     fn reproducir_lo_elegido_y_volver_a_toda_la_escena() {
         let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
         let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);

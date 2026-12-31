@@ -46,7 +46,16 @@ impl LeonApp {
             return;
         }
         let f = self.frame;
-        if self.layer().keys.contains_key(&f) {
+        let sel = self.frame_sel();
+        if !sel.is_empty() {
+            // Con varios elegidos se quitan todos, y cada hueco lo cubre el dibujo anterior, como al borrar uno.
+            self.checkpoint();
+            let keys = &mut self.project.layers[self.cl].keys;
+            keys.retain(|k, _| !sel.contains(k));
+            self.fsel.clear();
+            self.sel = None;
+            self.say(format!("{} dibujo(s) eliminado(s)", sel.len()));
+        } else if self.layer().keys.contains_key(&f) {
             self.checkpoint();
             self.project.layers[self.cl].keys.remove(&f);
             self.say(format!("Dibujo del fotograma {} eliminado", f + 1));
