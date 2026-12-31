@@ -77,7 +77,13 @@ impl LeonApp {
         ui.data_mut(|d| d.insert_temp(follow_id, (self.cl, shown)));
         let drag_id = ui.id().with("strip_drag");
         // El arrastre en curso: si mueve lo elegido (o si va eligiendo) y desde qué dibujo empezó.
-        let drag = ui.data(|d| d.get_temp::<(bool, u32)>(drag_id));
+        let mut drag = ui.data(|d| d.get_temp::<(bool, u32)>(drag_id));
+        // Esc cancela lo que se está moviendo.
+        if drag.is_some_and(|d| d.0) && ui.input(|i| i.key_down(egui::Key::Escape)) {
+            ui.data_mut(|d| d.remove::<(bool, u32)>(drag_id));
+            drag = None;
+            self.say("Movimiento cancelado");
+        }
         let dragging = drag.is_some();
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let released = ui.input(|i| i.pointer.primary_released());

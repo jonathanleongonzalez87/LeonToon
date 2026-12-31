@@ -479,10 +479,38 @@ impl LeonApp {
         let move_id = ui.id().with("xs_move");
         if let Some(from) = ui.data(|d| d.get_temp::<u32>(move_id)) {
             let (released, down, at) = ui.input(|i| (i.pointer.primary_released(), i.pointer.primary_down(), i.pointer.interact_pos()));
-            let over = at.map(hit);
+            // Solo vale soltar en lo que está a la vista: fuera de ahí no se mueve nada.
+            let over = at.filter(|p| clip.contains(*p)).map(hit);
+            // Esc cancela. Se mira la tecla apretada porque otros atajos pueden haber gastado la pulsación.
+            if ui.input(|i| i.key_down(egui::Key::Escape)) {
+                ui.data_mut(|d| d.remove::<u32>(move_id));
+                self.say("Movimiento cancelado");
+                return;
+            }
             if down && resp.dragged() {
                 if let Some(p) = at {
-                    painter.text(p + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, "Mover dibujos aquí", FontId::proportional(11.0), ACCENT2);
+                    painter.text(p + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, "Mover dibujos · Esc cancela", FontId::proportional(11.0), ACCENT2);
+                    // Cerca de un borde la hoja se desplaza, para llegar a lo que no se ve.
+                    let (at_p, lo, hi) = if horiz { (p.x, clip.min.x + NAME_W, clip.max.x) } else { (p.y, clip.min.y + HEAD_H, clip.max.y) };
+                    let step = if at_p > hi - 28.0 { -12.0 } else if at_p < lo + 28.0 { 12.0 } else { 0.0 };
+                    if step != 0.0 && clip.expand(40.0).contains(p) {
+                        ui.scroll_with_delta(if horiz { Vec2::new(step, 0.0) } else { Vec2::new(0.0, step) });
+                        ui.ctx().request_repaint();
+                    }
+                }
+                // La línea de destino: dónde quedará lo que se mueve.
+                if let Some(Hit::Cell(li, f)) = over {
+                    let blocks = self.project.layers[li].drawing_blocks(len);
+                    let to = (li == self.cl).then(|| self.drop_slot(f)).flatten();
+                    let edge = to.and_then(|i| blocks.get(i).map(|b| b.0).or_else(|| blocks.last().map(|b| b.0 + b.1)));
+                    if let (Some(edge), Some(c)) = (edge, order.iter().position(|x| *x == li)) {
+                        let r = cell_rect(c, edge);
+                        if horiz {
+                            painter.vline(r.min.x, r.y_range(), stk(3.0, ACCENT));
+                        } else {
+                            painter.hline(r.x_range(), r.min.y, stk(3.0, ACCENT));
+                        }
+                    }
                 }
             }
             if released || !down {
