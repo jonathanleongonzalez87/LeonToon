@@ -435,12 +435,11 @@ impl LeonApp {
                         self.cl = li;
                         self.sel = None;
                         self.set_frame_sel(set);
-                    } else if pressed && !shift && block.is_some_and(|k| before.contains(&k) || (k == f && !self.project.layers[li].locked)) {
-                        // Se pulsó sobre lo elegido o sobre la entrada de un dibujo: empieza a moverse.
-                        let set = if block.is_some_and(|k| before.contains(&k)) { before } else { block.into_iter().collect() };
+                    } else if pressed && !shift && block.is_some_and(|k| before.contains(&k)) {
+                        // Se pulsó sobre lo elegido: empieza a moverse. Sobre lo demás, arrastrar elige (abajo).
                         self.cl = li;
                         self.sel = None;
-                        self.set_frame_sel(set);
+                        self.set_frame_sel(before);
                         ui.data_mut(|d| d.insert_temp(ui.id().with("xs_move"), f));
                     } else if ctrl {
                     } else if pressed {
@@ -454,9 +453,9 @@ impl LeonApp {
                         self.sel = Some((li, a.min(f), a.max(f)));
                         ui.data_mut(|d| d.insert_temp(ui.id().with("xs_anchor"), a));
                         self.cl = li;
-                        // Con Mayús, los dibujos del rango quedan elegidos; con un clic simple, ninguno.
+                        // Un clic elige el dibujo que se ve ahí; con Mayús, todos los del rango.
                         let set = match self.sel {
-                            Some((_, a, b)) if shift => self.project.layers[li].blocks_in(a, b, len),
+                            Some((_, a, b)) => self.project.layers[li].blocks_in(a, b, len),
                             _ => Default::default(),
                         };
                         self.set_frame_sel(set);
@@ -465,7 +464,7 @@ impl LeonApp {
                             let anchor: u32 = ui.data(|d| d.get_temp(ui.id().with("xs_anchor"))).unwrap_or(f);
                             self.sel = Some((li, anchor.min(f), anchor.max(f)));
                             let set = self.project.layers[li].blocks_in(anchor.min(f), anchor.max(f), len);
-                            self.set_frame_sel(if set.len() > 1 { set } else { Default::default() });
+                            self.set_frame_sel(set);
                         }
                     }
                 }
@@ -490,9 +489,11 @@ impl LeonApp {
                 ui.data_mut(|d| d.remove::<u32>(move_id));
                 match over {
                     Some(Hit::Cell(li, f)) if li == self.cl && f == from => {
-                        self.set_frame_sel(Default::default());
+                        // Clic sobre lo elegido sin arrastrar: queda solo ese dibujo.
                         self.sel = Some((li, f, f));
                         self.frame = f;
+                        let set = self.project.layers[li].key_at_or_before(f).into_iter().collect();
+                        self.set_frame_sel(set);
                     }
                     Some(Hit::Cell(li, f)) if li == self.cl => {
                         if let Some(to) = self.drop_slot(f) {
