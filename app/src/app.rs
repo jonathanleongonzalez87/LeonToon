@@ -608,7 +608,7 @@ impl LeonApp {
                     }
                     ls.finish_into(&mut r);
                 }
-                l.keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
+                l.keys.insert(0, std::sync::Arc::new(Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
                 project.layers.insert(0, l);
             } else {
             for (f, dy) in [(0u32, 0.0f32), (2, 120.0)] {
@@ -618,7 +618,7 @@ impl LeonApp {
                     let s = Stroke { kind: crate::model::ShapeKind::Free, points: vec![[300.0, y], [450.0, y - 60.0], [600.0, y + 40.0], [800.0, y - 30.0]], color: c, width: 28.0, closed: false, fill: None, pressure: Vec::new(), style: None, original: None, nodes: None };
                     crate::render::stamp_stroke(&mut r, &s);
                 }
-                l.keys.insert(f, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
+                l.keys.insert(f, std::sync::Arc::new(Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
             }
             project.layers.insert(0, l);
             }
@@ -675,7 +675,7 @@ impl LeonApp {
             for s in &mut strokes {
                 s.fix_attrs();
             }
-            l.keys.insert(0, std::sync::Arc::new(Drawing { strokes, raster: None }));
+            l.keys.insert(0, std::sync::Arc::new(Drawing { share: 0, strokes, raster: None }));
             project.layers.insert(0, l);
         }
         // Para capturas de las colecciones: LEONTOON_COLECCION=1 mete Arbustos, Montañas y Nubes en la colección «Paisaje».

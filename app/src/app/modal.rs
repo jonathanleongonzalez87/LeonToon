@@ -574,7 +574,7 @@ impl LeonApp {
                 s.changed = layer.tracks != *tracks;
             }
             Base::Strokes { items, pivot } => {
-                if let Some(d) = self.project.layers[s.cl].drawing_at_mut(s.frame) {
+                if let Some(mut d) = self.project.layers[s.cl].drawing_at_mut(s.frame) {
                     for (i, base) in items {
                         if let Some(st) = d.strokes.get_mut(*i) {
                             *st = base.clone();

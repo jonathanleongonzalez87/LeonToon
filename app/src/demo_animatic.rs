@@ -324,7 +324,7 @@ fn bitmap_layer(name: &str, label: u8, pm: Option<Pixmap>) -> Layer {
 }
 
 fn drawing_of(pm: Option<Pixmap>) -> Drawing {
-    Drawing { strokes: Vec::new(), raster: pm.map(|pm| Arc::new(Raster::from_pixmap(pm))) }
+    Drawing { share: 0, strokes: Vec::new(), raster: pm.map(|pm| Arc::new(Raster::from_pixmap(pm))) }
 }
 
 struct Shot {

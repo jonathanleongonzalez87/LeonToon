@@ -369,7 +369,7 @@ mod tests {
     fn drawing_with_raster_roundtrips_and_old_drawings_still_load() {
         let mut r = Raster::new(64, 40);
         crate::render::stamp_stroke(&mut r, &line([200, 20, 20, 255], 4.0));
-        let d = crate::model::Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) };
+        let d = crate::model::Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(r)) };
         assert!(!d.is_empty());
         let back: crate::model::Drawing = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
         assert_eq!(back.pick([30.0, 20.0]), Some([200, 20, 20, 255]));
@@ -386,7 +386,7 @@ mod tests {
         l.kind = crate::model::LayerKind::Bitmap;
         let mut r = Raster::new(p.width, p.height);
         crate::render::stamp_stroke(&mut r, &crate::model::Stroke::shape(crate::model::ShapeKind::Line, [100.0, 100.0], [300.0, 100.0], [255, 0, 0, 255], 20.0, None));
-        l.keys.insert(0, std::sync::Arc::new(crate::model::Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
+        l.keys.insert(0, std::sync::Arc::new(crate::model::Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
         p.layers.push(l);
         let pm = crate::render::render_frame_opts(&p, 0, 1.0, true).unwrap();
         let px = pm.pixel(200, 100).unwrap();

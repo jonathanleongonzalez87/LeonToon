@@ -8,7 +8,7 @@ use tiny_skia::{BlendMode, Color, FillRule, FilterQuality, LineCap, LineJoin, Pa
 
 /// Pinta un trazo en los píxeles de una capa de mapa de bits (mismo aspecto que el trazo vectorial).
 pub fn stamp_stroke(r: &mut Raster, s: &Stroke) {
-    let d = Drawing { strokes: vec![s.clone()], raster: None };
+    let d = Drawing { share: 0, strokes: vec![s.clone()], raster: None };
     r.edit(|pm| draw_drawing(pm, &d, Transform::identity()));
 }
 

@@ -282,7 +282,7 @@ fn an_unchanged_project_is_not_copied_again() {
     };
     assert!(!again(&mut app), "sin cambios no se vuelve a escribir");
     let mut r = crate::raster::Raster::new(64, 36);
-    app.project.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r.clone())) }));
+    app.project.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(r.clone())) }));
     assert!(again(&mut app), "un dibujo nuevo se copia");
     assert!(!again(&mut app));
     r.edit(|pm| pm.fill(tiny_skia::Color::BLACK));

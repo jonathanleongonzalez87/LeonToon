@@ -68,7 +68,7 @@ fn rich_project() -> Project {
         VStyle { profile: Profile::TaperBoth, ..VStyle::default() },
     );
     let mut vec_layer = Layer::new("Vectorial");
-    let d = Arc::new(Drawing { strokes: vec![pressured, open, closed], raster: None });
+    let d = Arc::new(Drawing { share: 0, strokes: vec![pressured, open, closed], raster: None });
     vec_layer.keys.insert(0, d.clone());
     vec_layer.keys.insert(6, d);
     vec_layer.tracks.set_all(0, &XKey::default());
@@ -79,7 +79,7 @@ fn rich_project() -> Project {
     bitmap.kind = LayerKind::Bitmap;
     let mut r = Raster::new(p.width, p.height);
     render::stamp_stroke(&mut r, &Stroke::shape(ShapeKind::Line, [100.0, 120.0], [500.0, 120.0], [30, 90, 220, 255], 24.0, None));
-    bitmap.keys.insert(0, Arc::new(Drawing { strokes: Vec::new(), raster: Some(Arc::new(r)) }));
+    bitmap.keys.insert(0, Arc::new(Drawing { share: 0, strokes: Vec::new(), raster: Some(Arc::new(r)) }));
     p.layers.push(bitmap);
 
     for (i, k) in [LayerKind::Solid, LayerKind::Null, LayerKind::Text, LayerKind::Light, LayerKind::Camera, LayerKind::StopMotion, LayerKind::Collection, LayerKind::Precomp, LayerKind::Audio, LayerKind::TimeCode, LayerKind::Video].into_iter().enumerate() {
@@ -351,12 +351,12 @@ fn export_project() -> Project {
     p.layers.clear();
     let mut v = Layer::new("Vectorial");
     let red = Stroke::shape(ShapeKind::Line, [300.0, 200.0], [900.0, 200.0], [220, 30, 30, 255], 40.0, None);
-    v.keys.insert(0, Arc::new(Drawing { strokes: vec![red], raster: None }));
+    v.keys.insert(0, Arc::new(Drawing { share: 0, strokes: vec![red], raster: None }));
     let mut b = Layer::new("Píxeles");
     b.kind = LayerKind::Bitmap;
     let mut r = Raster::new(p.width, p.height);
     render::stamp_stroke(&mut r, &Stroke::shape(ShapeKind::Line, [300.0, 500.0], [900.0, 500.0], [30, 90, 220, 255], 40.0, None));
-    b.keys.insert(0, Arc::new(Drawing { strokes: Vec::new(), raster: Some(Arc::new(r)) }));
+    b.keys.insert(0, Arc::new(Drawing { share: 0, strokes: Vec::new(), raster: Some(Arc::new(r)) }));
     p.layers = vec![v, b];
     p.length = 12;
     p

@@ -95,7 +95,7 @@ impl LeonApp {
     pub(super) fn transform_picked(&mut self, f: impl Fn(&mut Stroke)) -> bool {
         let fr = self.frame;
         let picked = self.picked.clone();
-        let Some(d) = self.project.layers[self.cl].drawing_at_mut(fr) else { return false };
+        let Some(mut d) = self.project.layers[self.cl].drawing_at_mut(fr) else { return false };
         if picked.is_empty() {
             d.strokes.iter_mut().for_each(&f);
         } else {
@@ -240,7 +240,7 @@ impl LeonApp {
         self.checkpoint();
         let picked = std::mem::take(&mut self.picked);
         let fr = self.frame;
-        if let Some(d) = self.project.layers[self.cl].drawing_at_mut(fr) {
+        if let Some(mut d) = self.project.layers[self.cl].drawing_at_mut(fr) {
             let mut i = 0;
             d.strokes.retain(|_| {
                 let keep = !picked.contains(&i);
@@ -287,10 +287,11 @@ impl LeonApp {
         if layer.drawing_at(f).is_none() {
             layer.keys.insert(f, Arc::new(Drawing::default()));
         }
-        let d = layer.drawing_at_mut(f).unwrap();
+        let mut d = layer.drawing_at_mut(f).unwrap();
         let start = d.strokes.len();
         d.strokes.extend(clip.strokes.iter().cloned());
         let end = d.strokes.len();
+        drop(d);
         self.picked_owner = None;
         self.validate_pick();
         self.picked = (start..end).collect();

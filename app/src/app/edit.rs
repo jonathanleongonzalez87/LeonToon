@@ -27,7 +27,8 @@ impl LeonApp {
             self.frame = target.min(self.project.length - 1);
             return;
         }
-        let d = if copy { layer.drawing_at(f).cloned().unwrap_or_default() } else { Drawing::default() };
+        // «Duplicar» hace una copia suelta: editarla no toca el original.
+        let d = if copy { layer.drawing_at(f).map(|d| Drawing { share: 0, ..d.clone() }).unwrap_or_default() } else { Drawing::default() };
         self.checkpoint();
         if target >= self.project.length {
             self.project.length = target + 1;
@@ -75,7 +76,7 @@ impl LeonApp {
             return;
         }
         self.checkpoint();
-        if let Some(d) = self.project.layers[self.cl].drawing_at_mut(f) {
+        if let Some(mut d) = self.project.layers[self.cl].drawing_at_mut(f) {
             d.strokes.clear();
             d.raster = None;
         }
@@ -112,7 +113,7 @@ impl LeonApp {
         }
         self.checkpoint();
         let f = self.frame;
-        self.project.layers[self.cl].keys.insert(f, Arc::new(d));
+        self.project.layers[self.cl].keys.insert(f, Arc::new(Drawing { share: 0, ..d }));
         self.say(format!("Dibujo pegado en el fotograma {}", f + 1));
     }
 
@@ -159,7 +160,7 @@ impl LeonApp {
         if layer.drawing_at(f).is_none() {
             layer.keys.insert(f, Default::default());
         }
-        if let Some(d) = layer.drawing_at_mut(f) {
+        if let Some(mut d) = layer.drawing_at_mut(f) {
             let r = d.raster.get_or_insert_with(|| Arc::new(crate::raster::Raster::new(w, h)));
             let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
             let t = tiny_skia::Transform::from_translate(tx, ty).pre_scale(s, s);
@@ -661,7 +662,7 @@ impl LeonApp {
         if layer.drawing_at(f).is_none() {
             layer.keys.insert(f, Default::default());
         }
-        if let Some(d) = layer.drawing_at_mut(f) {
+        if let Some(mut d) = layer.drawing_at_mut(f) {
             let r = d.raster.get_or_insert_with(|| Arc::new(crate::raster::Raster::new(w, h)));
             ls.finish_into(Arc::make_mut(r));
             self.changed = true;
@@ -676,18 +677,19 @@ impl LeonApp {
             self.say("El relleno en capas de mapa de bits está pendiente: dibuja la forma con pincel o usa una capa vectorial");
             return;
         }
-        let Some(d) = self.project.layers[self.cl].drawing_at_mut(f) else {
+        let Some(mut d) = self.project.layers[self.cl].drawing_at_mut(f) else {
             self.say("No hay dibujo aquí para rellenar");
             return;
         };
         let hit = d.strokes.iter_mut().rev().find(|s| s.closed && s.points.len() >= 3 && crate::model::point_in_polygon(p, &s.points));
-        match hit {
-            Some(s) => {
-                s.fill = Some(color);
-                self.changed = true;
-                self.say("Forma rellenada");
-            }
-            None => self.say("Haz clic dentro de una forma cerrada (rectángulo, elipse o trazo que vuelva a su inicio)"),
+        let filled = hit.map(|s| s.fill = Some(color)).is_some();
+        // Se suelta el dibujo antes de avisar: ahí reciben el cambio sus otros usos.
+        drop(d);
+        if filled {
+            self.changed = true;
+            self.say("Forma rellenada");
+        } else {
+            self.say("Haz clic dentro de una forma cerrada (rectángulo, elipse o trazo que vuelva a su inicio)");
         }
     }
 
@@ -696,7 +698,7 @@ impl LeonApp {
         let f = self.frame;
         let size = self.eraser_size;
         let bitmap = self.layer().kind == LayerKind::Bitmap;
-        let Some(d) = self.project.layers[self.cl].drawing_at_mut(f) else { return };
+        let Some(mut d) = self.project.layers[self.cl].drawing_at_mut(f) else { return };
         if bitmap {
             // Mapa de bits: el borrador quita píxeles.
             if let Some(ra) = d.raster.as_mut() {
@@ -855,7 +857,7 @@ impl LeonApp {
         if layer.drawing_at(f).is_none() {
             layer.keys.insert(f, Default::default());
         }
-        if let Some(d) = layer.drawing_at_mut(f) {
+        if let Some(mut d) = layer.drawing_at_mut(f) {
             if bitmap {
                 // Capa de mapa de bits: el trazo se pinta en los píxeles.
                 let r = d.raster.get_or_insert_with(|| Arc::new(crate::raster::Raster::new(w, h)));

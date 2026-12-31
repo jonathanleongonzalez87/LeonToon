@@ -45,7 +45,7 @@ impl LeonApp {
         }
         let (fr, picked) = (self.frame, self.picked.clone());
         let mut n = 0;
-        if let Some(d) = self.project.layers[self.cl].drawing_at_mut(fr) {
+        if let Some(mut d) = self.project.layers[self.cl].drawing_at_mut(fr) {
             for i in picked {
                 if let Some(s) = d.strokes.get_mut(i) {
                     f(s);

@@ -68,22 +68,26 @@ impl LeonApp {
             return;
         }
         let drawings = self.layer().unique_drawings();
-        let Some((_, d)) = drawings.get(idx) else { return };
-        let f = self.frame;
-        let cur = self.layer().key_at_or_before(f).and_then(|k| self.layer().keys.get(&k).cloned());
-        if cur.as_ref().map_or(false, |c| Arc::ptr_eq(c, d)) {
+        let Some((from, d)) = drawings.get(idx) else { return };
+        let (from, f) = (*from, self.frame);
+        let cur_key = self.layer().key_at_or_before(f);
+        if cur_key.and_then(|k| self.layer().keys.get(&k)).map_or(false, |c| Arc::ptr_eq(c, d)) {
             return;
         }
         self.checkpoint();
         let layer = &mut self.project.layers[self.cl];
+        let Some(d) = layer.reuse(from) else { return };
+        let cur = cur_key.and_then(|k| layer.keys.get(&k).cloned());
         // Si el dibujo seguía en el fotograma siguiente, que siga allí.
         let next = f + 1;
         if next < self.project.length && !layer.keys.contains_key(&next) {
             if let Some(c) = cur {
+                // Lo que se veía sigue siendo el mismo dibujo, no una copia.
+                let c = cur_key.and_then(|k| layer.reuse(k)).unwrap_or(c);
                 layer.keys.insert(next, c);
             }
         }
-        layer.keys.insert(f, d.clone());
+        layer.keys.insert(f, d);
         self.say(format!("Fotograma {}: dibujo {}", f + 1, idx + 1));
     }
 
@@ -124,6 +128,16 @@ impl LeonApp {
             }
         }
         muted(ui, "Cambia qué dibujo se ve en esta celda sin redibujar (útil para bocas, ojos, manos…).");
+        let layer = self.layer();
+        let uses = cur_key.map_or(0, |k| layer.uses(k));
+        if let Some(k) = cur_key.filter(|_| uses > 1) {
+            muted(ui, format!("Este dibujo se usa {uses} veces: al editarlo cambian todas."));
+            if ui.button("Hacer único").on_hover_text("Separa este uso para editarlo sin tocar los demás").clicked() && !self.locked() {
+                self.checkpoint();
+                self.project.layers[self.cl].make_unique(k);
+                self.say("Este dibujo ahora se edita solo");
+            }
+        }
     }
 
     pub(super) fn palette_panel(&mut self, ui: &mut egui::Ui) {
@@ -346,9 +360,10 @@ impl LeonApp {
         self.project.palettes[pi].colors[i].color = new;
         let mut n = 0;
         for l in &mut self.project.layers {
-            for d in l.keys.values_mut() {
+            for k in l.keys.keys().copied().collect::<Vec<_>>() {
+                let Some(mut d) = l.drawing_at_mut(k) else { continue };
                 if d.strokes.iter().any(|s| s.color == old || s.fill == Some(old)) {
-                    for s in &mut Arc::make_mut(d).strokes {
+                    for s in &mut d.strokes {
                         if s.color == old {
                             s.color = new;
                             n += 1;
