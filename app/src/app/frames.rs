@@ -270,6 +270,39 @@ mod tests {
         assert_eq!(app.layer().keys.len(), 4);
     }
 
+    /// Pulsa Supr como lo haría el teclado.
+    fn press_delete(app: &mut LeonApp) {
+        let ctx = egui::Context::default();
+        let event = egui::Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let _ = ctx.run(egui::RawInput { events: vec![event], ..Default::default() }, |ctx| app.handle_shortcuts(ctx));
+    }
+
+    #[test]
+    fn supr_borra_el_dibujo_que_se_ve_aunque_no_sea_su_primer_fotograma() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].keys = layer(&[0, 4, 8]).0.keys;
+        (app.project.length, app.frame) = (12, 6);
+        press_delete(&mut app);
+        assert_eq!(app.layer().keys.keys().copied().collect::<Vec<_>>(), [0, 8]);
+    }
+
+    #[test]
+    fn supr_borra_con_la_herramienta_de_seleccion_en_una_capa_de_mapa_de_bits() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].kind = crate::model::LayerKind::Bitmap;
+        app.project.layers[0].keys = layer(&[0, 4]).0.keys;
+        (app.project.length, app.frame) = (8, 4);
+        (app.tool, app.obj_mode) = (Tool::Select, false);
+        press_delete(&mut app);
+        assert_eq!(app.layer().keys.len(), 1, "sin zona marcada, Supr borra el dibujo");
+    }
+
     #[test]
     fn reproducir_lo_elegido_y_volver_a_toda_la_escena() {
         let cc = eframe::CreationContext::_new_kittest(egui::Context::default());

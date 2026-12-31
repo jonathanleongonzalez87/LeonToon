@@ -55,12 +55,11 @@ impl LeonApp {
             self.fsel.clear();
             self.sel = None;
             self.say(format!("{} dibujo(s) eliminado(s)", sel.len()));
-        } else if self.layer().keys.contains_key(&f) {
-            self.checkpoint();
-            self.project.layers[self.cl].keys.remove(&f);
-            self.say(format!("Dibujo del fotograma {} eliminado", f + 1));
         } else if let Some(k) = self.layer().key_at_or_before(f) {
-            self.say(format!("Este fotograma muestra el dibujo del fotograma {}: ve allí para eliminarlo", k + 1));
+            // Se borra el dibujo que se ve, aunque el cabezal esté en mitad de su duración.
+            self.checkpoint();
+            self.project.layers[self.cl].keys.remove(&k);
+            self.say(format!("Dibujo del fotograma {} eliminado", k + 1));
         } else {
             self.say("No hay ningún dibujo aquí");
         }
@@ -1087,7 +1086,8 @@ impl LeonApp {
                 self.picked.clear();
                 self.rsel = None;
             }
-            if self.layer().kind == LayerKind::Bitmap && (k(none, Key::Delete) || k(none, Key::Backspace)) {
+            // Sin zona marcada, Supr sigue de largo y borra el dibujo.
+            if self.layer().kind == LayerKind::Bitmap && self.rsel_rect().is_some() && (k(none, Key::Delete) || k(none, Key::Backspace)) {
                 self.rsel_delete();
             }
             if !self.picked.is_empty() && (k(none, Key::Delete) || k(none, Key::Backspace)) {
