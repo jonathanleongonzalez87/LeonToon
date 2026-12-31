@@ -1,6 +1,6 @@
 # Arquitectura de editores, salas y contexto
 
-Refs #78. **Estado: borrador para decidir.** Nada de esto está implementado. Es el resultado de estudiar cómo organiza Blender sus editores y de revisar cómo están hechos hoy los paneles de LeonToon. Al final hay una lista de decisiones que son tuyas.
+Refs #78. **Estado (2026-12-31): parte ya implementada; ver la sección 6.** Las secciones 1 a 4 son el diseño original y describen el programa como estaba entonces. De Blender se toma cómo organiza la pantalla, no cómo dibuja: LeonToon es un programa de animación 2D. Las correcciones de base pendientes están en [planes/bases-2d.md](planes/bases-2d.md). Es el resultado de estudiar cómo organiza Blender sus editores y de revisar cómo están hechos hoy los paneles de LeonToon. Al final hay una lista de decisiones que son tuyas.
 
 ## 1. Qué hace Blender (y por qué funciona)
 
@@ -28,7 +28,7 @@ Lo que hace que Blender sea flexible **sin ser caótico**:
 
 Lo que **no** conviene copiar: el scripting (de momento no está en el plan), la geometría y los shaders, y la libertad total de dividir áreas con el ratón (se puede dejar para una fase tardía).
 
-## 2. Qué tenemos hoy en LeonToon
+## 2. Qué había al escribir el diseño
 
 Superficies que el usuario ve, con el archivo donde viven:
 
@@ -158,7 +158,8 @@ Respuestas de la persona a las seis preguntas de la primera versión de este doc
 | A. Registro de editores | Hecha en el Issue #80: catálogo con grupos, menú agrupado, y los paneles Capas, X-Sheet de Stop Motion y Cámara y captura disponibles como editores en el hueco de la columna derecha |
 | D. Contexto y vacíos explicativos | Hecha en el Issue #83: cada editor declara su requisito (context.rs), explica qué falta y ofrece el botón que lo arregla, y el menú atenúa los que no encajan |
 | C. Salas como presets de huecos | Hecha en el Issue #86: cada sala es una lista de huecos (`Slot`) con un editor por defecto; cada hueco tiene su selector de editor y la elección se recuerda por sala en `editores.json`. La geometría de cada hueco sigue siendo la de su tipo de sala (dividir y unir es la fase G) |
-| B, E, F, G | Pendientes |
+| F. Entrar en la capa | En parte: hay precomposiciones como composiciones que se pueden abrir y editar (`Composition`, `Level`) |
+| B, E, G | Pendientes (E sin revisar desde que se escribió) |
 
 **Ajuste (Issue #151)**: la elección de editores de los huecos ya no es global (editores.json), sino **de cada proyecto**: se guarda en el .ltoon (campo slots, «sala/hueco» → editor), así que un proyecto nuevo siempre arranca con los presets de fábrica y cada archivo conserva su disposición. «Restablecer los editores de la sala» (menú Ventana y menú del selector de cada hueco) borra las elecciones de la sala actual. El archivo editores.json de versiones anteriores se ignora. Además, al entrar en la sala Animatic con planos y sin animatic se crea la composición y se entra en ella, y el botón «Crear animatic» abre la sala Animatic dentro de la composición.
 
