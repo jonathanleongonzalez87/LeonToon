@@ -286,7 +286,7 @@ mod tests {
             .next()
             .expect("la muestra tiene trazos")
             .clone();
-        Arc::new(Drawing { strokes: vec![s], raster: None })
+        Arc::new(Drawing { share: 0, strokes: vec![s], raster: None })
     }
 
     /// Una capa con dibujos en esos fotogramas.

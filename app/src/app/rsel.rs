@@ -53,19 +53,22 @@ impl LeonApp {
         self.say("Lienzo entero elegido: Ctrl+C copia, Supr borra, arrastra para desplazar");
     }
 
-    fn raster_mut(&mut self) -> Option<&mut crate::raster::Raster> {
-        let f = self.frame;
-        self.project.layers[self.cl].drawing_at_mut(f)?.raster.as_mut().map(Arc::make_mut)
+    /// Edita los píxeles del dibujo que se ve (con un dibujo reutilizado, cambian todos sus usos).
+    fn with_raster<R>(&mut self, f: impl FnOnce(&mut crate::raster::Raster) -> R) -> Option<R> {
+        let at = self.frame;
+        let mut d = self.project.layers[self.cl].drawing_at_mut(at)?;
+        let r = Arc::make_mut(d.raster.as_mut()?);
+        Some(f(r))
     }
 
     /// Levanta la zona: la quita de la capa y la deja lista para transformarla.
     fn rsel_lift(&mut self, b: [i32; 4]) -> bool {
-        let lifted = self.raster_mut().and_then(|r| {
+        let lifted = self.with_raster(|r| {
             let float = region(r, b)?;
             let mut base = r.clone();
             clear(&mut base, b);
             Some((base, float))
-        });
+        }).flatten();
         match lifted {
             Some((base, float)) => {
                 self.rdrag = Some(RDrag { base, float, xf: tiny_skia::Transform::from_translate(b[0] as f32, b[1] as f32) });
@@ -124,11 +127,13 @@ impl LeonApp {
         let min = |f: fn(&tiny_skia::Point) -> f32| pts.iter().map(f).fold(f32::MAX, f32::min);
         let max = |f: fn(&tiny_skia::Point) -> f32| pts.iter().map(f).fold(f32::MIN, f32::max);
         let b = [min(|p| p.x).floor() as i32, min(|p| p.y).floor() as i32, max(|p| p.x).ceil() as i32, max(|p| p.y).ceil() as i32];
-        if let Some(r) = self.raster_mut() {
+        let drawn = self.with_raster(|r| {
             r.edit(|pm| {
                 pm.data_mut().copy_from_slice(&d.base.data());
                 pm.draw_pixmap(0, 0, d.float.as_ref(), &paint, xf, None);
             });
+        });
+        if drawn.is_some() {
             self.changed = true;
         }
         self.rsel = Some((self.layer().name.clone(), b));
@@ -199,9 +204,9 @@ impl LeonApp {
             return true;
         }
         self.checkpoint();
-        if let Some(r) = self.raster_mut() {
+        self.with_raster(|r| {
             clear(r, b);
-        }
+        });
         self.say("Zona borrada");
         true
     }

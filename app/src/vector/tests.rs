@@ -225,7 +225,7 @@ fn old_strokes_load_unchanged_and_new_ones_keep_everything() {
     // Uno con presión y estilo los conserva exactos al guardar y abrir.
     let st = VStyle { profile: Profile::TaperEnd, cap: Cap::Flat, join: Join::Bevel, taper: 0.3, brush: Some("Tinta".into()), ..Default::default() };
     let s = pencil(straight(5), vec![0.1, 0.4, 0.8, 1.0, 0.6], Some(st));
-    let d = Drawing { strokes: vec![s.clone()], raster: None };
+    let d = Drawing { share: 0, strokes: vec![s.clone()], raster: None };
     let back: Drawing = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
     assert_eq!(back.strokes[0].pressure, s.pressure);
     assert_eq!(back.strokes[0].style, s.style);
@@ -247,7 +247,7 @@ fn damaged_attributes_are_repaired_on_open() {
     assert!(m.pressure.is_empty());
     // Y todo el proyecto lo hace al abrirse.
     let mut p = crate::model::Project::blank(64, 64, 24, 3);
-    p.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![pencil(straight(4), vec![0.5], None)], raster: None }));
+    p.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { share: 0, strokes: vec![pencil(straight(4), vec![0.5], None)], raster: None }));
     p.sanitize();
     assert!(p.layers[0].keys[&0].strokes[0].pressure.is_empty());
 }
@@ -279,7 +279,7 @@ fn erasing_keeps_pressure_and_the_look_of_a_tapered_stroke() {
     let s = pencil(pts.clone(), vec![1.0; 31], Some(st));
     let before = s.pieces();
     let cut = {
-        let mut d = Drawing { strokes: vec![s.clone()], raster: None };
+        let mut d = Drawing { share: 0, strokes: vec![s.clone()], raster: None };
         assert!(d.erase([150.0, 0.0], 12.0));
         d.strokes
     };
@@ -304,7 +304,7 @@ fn erasing_keeps_pressure_and_the_look_of_a_tapered_stroke() {
     assert!(!covered(&left.pieces(), [150.0, 0.0]) && !covered(&cut[1].pieces(), [150.0, 0.0]));
     // Un trazo plano se borra como siempre: sin presión, sin estilo.
     let plain = pencil(pts, vec![], None);
-    let mut d = Drawing { strokes: vec![plain], raster: None };
+    let mut d = Drawing { share: 0, strokes: vec![plain], raster: None };
     assert!(d.erase([150.0, 0.0], 12.0));
     assert!(d.strokes.iter().all(|s| s.pressure.is_empty() && s.style.is_none()));
 }
@@ -315,7 +315,7 @@ fn export_draws_variable_width_strokes_and_plain_ones_stay_identical() {
     use tiny_skia::{Pixmap, Transform};
     let render = |s: Stroke| {
         let mut pm = Pixmap::new(140, 40).unwrap();
-        draw_drawing(&mut pm, &Drawing { strokes: vec![s], raster: None }, Transform::identity());
+        draw_drawing(&mut pm, &Drawing { share: 0, strokes: vec![s], raster: None }, Transform::identity());
         pm
     };
     let alpha = |pm: &Pixmap, x: u32, y: u32| pm.pixel(x, y).unwrap().alpha();

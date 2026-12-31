@@ -57,7 +57,7 @@ mod tests {
     /// Un proyecto con dos capas de mapa de bits de un dibujo cada una.
     fn project() -> Project {
         let mut p = Project::blank(SIDE as u32, SIDE as u32, 24, 8);
-        let d = || Arc::new(Drawing { strokes: vec![], raster: Some(Arc::new(Raster::new(SIDE as u32, SIDE as u32))) });
+        let d = || Arc::new(Drawing { share: 0, strokes: vec![], raster: Some(Arc::new(Raster::new(SIDE as u32, SIDE as u32))) });
         p.layers = vec![Layer::new("A"), Layer::new("B")];
         p.layers.iter_mut().for_each(|l| {
             l.keys.insert(0, d());

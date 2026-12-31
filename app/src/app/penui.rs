@@ -99,7 +99,7 @@ impl LeonApp {
         if layer.drawing_at(f).is_none() {
             layer.keys.insert(f, Default::default());
         }
-        if let Some(d) = layer.drawing_at_mut(f) {
+        if let Some(mut d) = layer.drawing_at_mut(f) {
             d.strokes.push(s);
         }
         self.say("Curva creada. Con la Selección (V) puedes mover sus nodos y tiradores");
@@ -186,9 +186,11 @@ impl LeonApp {
     fn with_node_stroke<R>(&mut self, f: impl FnOnce(&mut Stroke) -> R) -> Option<R> {
         self.node_stroke()?;
         let (fr, i) = (self.frame, self.picked[0]);
-        let s = self.project.layers[self.cl].drawing_at_mut(fr)?.strokes.get_mut(i)?;
+        let mut d = self.project.layers[self.cl].drawing_at_mut(fr)?;
+        let s = d.strokes.get_mut(i)?;
         s.nodes.as_ref()?;
-        Some(f(s))
+        let out = f(s);
+        Some(out)
     }
 
     /// Un clic de la Selección sobre un nodo o tirador de la curva elegida (o sobre la curva con Ctrl para añadir un nodo).

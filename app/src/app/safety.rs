@@ -463,7 +463,7 @@ mod tests {
         let mut p = Project::blank(64, 36, 24, 4);
         let mut r = crate::raster::Raster::new(64, 36);
         r.edit(|pm| pm.fill(tiny_skia::Color::from_rgba8(10, 120, 200, 255)));
-        p.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
+        p.layers[0].keys.insert(0, std::sync::Arc::new(Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(r)) }));
         let good = serde_json::to_string(&p).unwrap();
         assert!(opens(good.as_bytes()));
         let start = good.find(r#""png":""#).unwrap() + 7;

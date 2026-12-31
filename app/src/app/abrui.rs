@@ -128,7 +128,7 @@ impl LeonApp {
                     }
                     ls.finish_into(&mut raster);
                 }
-                layer.keys.insert(0, std::sync::Arc::new(Drawing { strokes: vec![], raster: Some(std::sync::Arc::new(raster)) }));
+                layer.keys.insert(0, std::sync::Arc::new(Drawing { share: 0, strokes: vec![], raster: Some(std::sync::Arc::new(raster)) }));
                 self.project.layers.insert(0, layer);
                 self.cl = 0;
             }

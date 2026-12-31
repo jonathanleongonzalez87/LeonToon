@@ -360,6 +360,47 @@ pub struct Drawing {
     /// Píxeles de las capas de mapa de bits (las capas vectoriales no lo usan).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raster: Option<Arc<crate::raster::Raster>>,
+    /// Distinto de 0 cuando el dibujo se reutiliza: sus usos en la capa comparten número y se editan juntos. Se guarda para
+    /// volver a unirlos al abrir; los programas anteriores lo ignoran.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub share: u64,
+}
+
+/// Un dibujo abierto para editarlo. Al soltarlo, los demás usos del mismo dibujo reciben el cambio.
+pub struct DrawingMut<'a> {
+    keys: &'a mut BTreeMap<u32, Arc<Drawing>>,
+    at: u32,
+    twins: Vec<u32>,
+}
+
+impl std::ops::Deref for DrawingMut<'_> {
+    type Target = Drawing;
+    fn deref(&self) -> &Drawing {
+        &self.keys[&self.at]
+    }
+}
+
+impl std::ops::DerefMut for DrawingMut<'_> {
+    fn deref_mut(&mut self) -> &mut Drawing {
+        Arc::make_mut(self.keys.get_mut(&self.at).expect("la clave existe mientras el dibujo está abierto"))
+    }
+}
+
+impl Drop for DrawingMut<'_> {
+    fn drop(&mut self) {
+        if self.twins.is_empty() {
+            return;
+        }
+        let d = self.keys[&self.at].clone();
+        for k in &self.twins {
+            self.keys.insert(*k, d.clone());
+        }
+    }
+}
+
+/// Una copia independiente: deja de estar unida a otros usos.
+fn detached(d: &Drawing) -> Arc<Drawing> {
+    Arc::new(Drawing { share: 0, ..d.clone() })
 }
 
 impl Drawing {
@@ -1470,7 +1511,7 @@ impl Layer {
         let mut f = point;
         let mut out = BTreeSet::new();
         for (dur, d) in clip {
-            self.keys.insert(f, Arc::new((**d).clone()));
+            self.keys.insert(f, detached(d));
             out.insert(f);
             f += dur;
         }
@@ -1485,8 +1526,58 @@ impl Layer {
         self.keys.range(..=f).next_back().map(|(_, d)| &**d)
     }
 
-    pub fn drawing_at_mut(&mut self, f: u32) -> Option<&mut Drawing> {
-        self.keys.range_mut(..=f).next_back().map(|(_, d)| Arc::make_mut(d))
+    pub fn drawing_at_mut(&mut self, f: u32) -> Option<DrawingMut<'_>> {
+        let at = self.key_at_or_before(f)?;
+        let d = &self.keys[&at];
+        let twins = if d.share == 0 { Vec::new() } else { self.keys.iter().filter(|(k, x)| **k != at && Arc::ptr_eq(x, d)).map(|(k, _)| *k).collect() };
+        Some(DrawingMut { keys: &mut self.keys, at, twins })
+    }
+
+    /// Marca como reutilizado el dibujo de la clave `k` y lo devuelve para ponerlo en otro fotograma.
+    pub fn reuse(&mut self, k: u32) -> Option<Arc<Drawing>> {
+        let cur = self.keys.get(&k)?.clone();
+        if cur.share != 0 {
+            return Some(cur);
+        }
+        let share = self.keys.values().map(|d| d.share).max().unwrap_or(0) + 1;
+        let new = Arc::new(Drawing { share, ..(*cur).clone() });
+        for d in self.keys.values_mut() {
+            if Arc::ptr_eq(d, &cur) {
+                *d = new.clone();
+            }
+        }
+        Some(new)
+    }
+
+    /// En cuántos fotogramas clave está el dibujo que empieza en `k`.
+    pub fn uses(&self, k: u32) -> usize {
+        self.keys.get(&k).map_or(0, |d| self.keys.values().filter(|x| Arc::ptr_eq(x, d)).count())
+    }
+
+    /// Separa el uso de la clave `k`: desde ahora se edita solo.
+    pub fn make_unique(&mut self, k: u32) {
+        if let Some(d) = self.keys.get(&k) {
+            let own = detached(d);
+            self.keys.insert(k, own);
+        }
+    }
+
+    /// Al abrir un proyecto: vuelve a unir los usos de cada dibujo reutilizado. Solo si siguen siendo idénticos.
+    fn relink(&mut self) {
+        let mut first: BTreeMap<u64, (Arc<Drawing>, Vec<u8>)> = BTreeMap::new();
+        for d in self.keys.values_mut() {
+            if d.share == 0 {
+                continue;
+            }
+            let bytes = serde_json::to_vec(&**d).unwrap_or_default();
+            match first.get(&d.share) {
+                Some((same, b)) if *b == bytes => *d = same.clone(),
+                Some(_) => *d = detached(d),
+                None => {
+                    first.insert(d.share, (d.clone(), bytes));
+                }
+            }
+        }
     }
 
     /// Inserta un fotograma tras `f`: alarga la exposición del dibujo actual.
@@ -1548,6 +1639,10 @@ impl Layer {
             return length;
         }
         let end = self.keys.range(b + 1..).next().map(|(k, _)| *k).unwrap_or(length).max(b + 1);
+        // La vuelta usa los mismos dibujos, no copias (los extremos no se repiten).
+        for k in &ks[1..ks.len() - 1] {
+            self.reuse(*k);
+        }
         let mut timings: Vec<(u32, Arc<Drawing>)> = Vec::new();
         for (i, k) in ks.iter().enumerate() {
             let next = ks.get(i + 1).copied().unwrap_or(end);
@@ -1583,7 +1678,7 @@ impl Layer {
         self.keys.insert(a, Arc::new(Drawing::default()));
         if !resume {
             if let Some(d) = after {
-                self.keys.insert(b + 1, Arc::new(d));
+                self.keys.insert(b + 1, detached(&d));
             }
         }
     }
@@ -2459,7 +2554,7 @@ impl Project {
         let has_bitmap = self.layers.iter().any(|l| l.kind == LayerKind::Bitmap && l.visible && l.drawing_at(0).map_or(false, |d| d.raster.as_ref().map_or(false, |r| !r.is_blank())));
         if has_bitmap {
             if let Some(pm) = crate::render::render_scene_opts(self, 0, 1.0, true) {
-                return Drawing { strokes: Vec::new(), raster: Some(Arc::new(crate::raster::Raster::from_pixmap(pm))) };
+                return Drawing { share: 0, strokes: Vec::new(), raster: Some(Arc::new(crate::raster::Raster::from_pixmap(pm))) };
             }
         }
         self.flatten(0)
@@ -3264,6 +3359,10 @@ impl Project {
                 pn.dur = 2.0;
             }
             pn.dur = pn.dur.clamp(0.1, 3600.0);
+        }
+        // Los dibujos reutilizados vuelven a ser uno solo (lo de arriba y la lectura del archivo los separan).
+        for l in self.layers.iter_mut().chain(self.comps.iter_mut().flat_map(|c| c.layers.iter_mut())) {
+            l.relink();
         }
         if let Some((a, b)) = self.range {
             let b = b.min(self.length - 1);
@@ -4150,7 +4249,7 @@ mod panel_tests {
     fn panel_comps_survive_saving_and_do_not_count_as_precomps() {
         let mut p = with_panels(2);
         p.open_panel(1, 0, 0);
-        p.layers[0].keys.insert(0, Arc::new(Drawing { strokes: vec![stroke()], raster: None }));
+        p.layers[0].keys.insert(0, Arc::new(Drawing { share: 0, strokes: vec![stroke()], raster: None }));
         // Se guarda siempre la composición principal, aunque se esté dentro de un plano.
         let saved = p.root_clone();
         let json = serde_json::to_string(&saved).unwrap();
@@ -4172,7 +4271,7 @@ mod panel_tests {
     fn duplicating_and_removing_panels_keep_their_compositions_apart() {
         let mut p = with_panels(2);
         p.open_panel(0, 0, 0);
-        p.layers[0].keys.insert(0, Arc::new(Drawing { strokes: vec![stroke()], raster: None }));
+        p.layers[0].keys.insert(0, Arc::new(Drawing { share: 0, strokes: vec![stroke()], raster: None }));
         p.exit_comp();
         let j = p.duplicate_panel(0).unwrap();
         assert_eq!(j, 1);

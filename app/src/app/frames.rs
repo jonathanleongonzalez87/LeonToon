@@ -305,6 +305,65 @@ mod tests {
         assert_eq!(app.layer().keys.len(), 1, "sin zona marcada, Supr borra el dibujo");
     }
 
+    /// Una línea, para distinguir si un dibujo cambió.
+    fn line() -> crate::model::Stroke {
+        crate::model::Stroke::shape(crate::model::ShapeKind::Line, [0.0, 0.0], [9.0, 9.0], [0, 0, 0, 255], 2.0, None)
+    }
+
+    fn strokes(l: &Layer) -> Vec<usize> {
+        l.keys.values().map(|d| d.strokes.len()).collect()
+    }
+
+    #[test]
+    fn editar_un_dibujo_reutilizado_cambia_todos_sus_usos() {
+        let (mut l, _) = layer(&[0, 4, 8]);
+        let d = l.reuse(0).unwrap();
+        l.keys.insert(8, d);
+        l.drawing_at_mut(9).unwrap().strokes.push(line());
+        assert_eq!(strokes(&l), [1, 0, 1]);
+        assert_eq!((l.uses(0), l.unique_drawings().len()), (2, 2), "siguen siendo el mismo");
+        l.make_unique(8);
+        l.drawing_at_mut(0).unwrap().strokes.push(line());
+        assert_eq!(strokes(&l), [2, 0, 1], "el separado ya no cambia");
+    }
+
+    #[test]
+    fn el_dibujo_reutilizado_sigue_unido_al_guardar_y_abrir() {
+        let mut p = crate::model::Project::blank(64, 64, 24, 16);
+        let (mut l, _) = layer(&[0, 4, 8]);
+        let d = l.reuse(0).unwrap();
+        l.keys.insert(8, d);
+        l.drawing_at_mut(0).unwrap().strokes.push(line());
+        p.layers = vec![l];
+        let mut q: crate::model::Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        q.sanitize();
+        assert_eq!(q.layers[0].uses(0), 2);
+        q.layers[0].drawing_at_mut(8).unwrap().strokes.push(line());
+        assert_eq!(strokes(&q.layers[0]), [2, 0, 2]);
+    }
+
+    #[test]
+    fn sustituir_usa_el_mismo_dibujo_y_duplicar_o_pegar_hacen_copias() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = LeonApp::new(&cc, Some("captura.png".into()), None);
+        app.cl = 0;
+        app.project.layers[0].locked = false;
+        app.project.layers[0].keys = layer(&[0, 4]).0.keys;
+        (app.project.length, app.frame) = (16, 4);
+        app.substitute(0);
+        assert_eq!(app.layer().uses(0), app.layer().uses(4));
+        assert!(app.layer().uses(4) > 1);
+        app.frame = 4;
+        app.add_key(true);
+        let copy = app.frame;
+        assert_eq!(app.layer().uses(copy), 1, "duplicar es una copia suelta");
+        app.frame = 0;
+        app.copy_any();
+        app.frame = 12;
+        app.paste_any();
+        assert_eq!(app.layer().uses(app.frame), 1, "pegar es una copia suelta");
+    }
+
     #[test]
     fn reproducir_lo_elegido_y_volver_a_toda_la_escena() {
         let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
