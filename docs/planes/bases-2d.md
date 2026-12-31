@@ -33,7 +33,7 @@ Las bases que se conservan: capas por tipo, composiciones dentro de composicione
 
 **Cambio:** cada capa tiene su biblioteca de dibujos con identificador, y los fotogramas clave apuntan al identificador. El archivo guarda cada dibujo una sola vez.
 
-**Decisión pendiente:** al editar un dibujo usado en varios fotogramas, ¿cambian todos (recomendado, con la opción «hacer único») o solo ese?
+**Decidido (2026-12-31):** al editar un dibujo usado en varios fotogramas cambian todos sus usos. Un botón «hacer único» lo separa cuando se quiera una variante.
 
 **Proyectos viejos:** cada copia guardada pasa a ser un dibujo propio. No se unen solas, porque dos dibujos iguales pueden ser distintos a propósito.
 
