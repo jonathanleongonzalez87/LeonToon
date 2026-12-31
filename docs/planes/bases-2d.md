@@ -1,6 +1,6 @@
 # Bases de LeonToon como programa de animación 2D
 
-**Estado: plan por aprobar.** Nada de esto está implementado. Fecha: 2026-12-31 (sobre la versión 0.11.1).
+**Estado: en marcha.** La fase 1 está hecha en la rama `feat/dibujos-reutilizados`, sin fusionar; las fases 0, 2 y 3, sin empezar. Fecha: 2026-12-31 (sobre la versión 0.11.1).
 
 ## Objetivo
 
@@ -31,15 +31,13 @@ Las bases que se conservan: capas por tipo, composiciones dentro de composicione
 - Cada fotograma clave apunta a un dibujo en memoria. Si se reutiliza uno (sustitución de dibujo, bocas, ciclos), al guardar se escribe una copia por cada uso y al reabrir son dibujos distintos. Comprobado con una prueba temporal: 1 dibujo antes de guardar, 2 después.
 - Al editar un dibujo reutilizado solo cambia el fotograma que se está editando, también antes de guardar (`Layer::drawing_at_mut` usa `Arc::make_mut`). Deducido del código; no probado en pantalla.
 
-**Cambio:** cada capa tiene su biblioteca de dibujos con identificador, y los fotogramas clave apuntan al identificador. El archivo guarda cada dibujo una sola vez.
+**Cambio (como se hizo):** cada dibujo reutilizado lleva un número (`Drawing::share`). Al editarlo cambian todos sus usos y al abrir se vuelven a unir si siguen idénticos. El archivo aún escribe una copia por uso: así los programas anteriores lo siguen abriendo y por eso esta fase no necesitó la fase 0. Reutilizan: sustitución de dibujo e ida y vuelta. Duplicar y copiar y pegar hacen copias sueltas.
 
 **Decidido (2026-12-31):** al editar un dibujo usado en varios fotogramas cambian todos sus usos. Un botón «hacer único» lo separa cuando se quiera una variante.
 
 **Proyectos viejos:** cada copia guardada pasa a ser un dibujo propio. No se unen solas, porque dos dibujos iguales pueden ser distintos a propósito.
 
-**Toca:** `model.rs` (capa, mover, copiar y pegar), deshacer, miniaturas, sustitución de dibujo, exportación. Es la fase más delicada.
-
-**Listo cuando:** reutilizar, guardar y reabrir conserva un solo dibujo; las pruebas actuales pasan; los ejemplos incluidos se ven igual.
+**Pendiente:** escribir cada dibujo una sola vez (archivos más pequeños), junto con la fase 0.
 
 ## Fase 2. Colores como materiales
 
